@@ -45,6 +45,7 @@
 teach/
   remote_path.py     hcr3a_remote 경로를 sys.path에 넣는다. 경로가 없으면 사유를 보여 주고 종료
   teach_program.py   점 목록 자료형, JSON 저장/불러오기, 30° 분할 계산 (로봇 없이 시험 가능)
+  teach_motion.py    관절 이력(정지 판정, 최근 2초 움직임 판정)과 점 캡처 (로봇 없이 시험 가능)
   teach_player.py    재생 진행: 검사 → 이동 → 도착 확인 → 다음 점, 중단 처리
   teach_panel.py     tkinter 창
   tests/             단위 시험
@@ -54,6 +55,7 @@ programs/            저장한 점 목록(.json). 저장소에 커밋할 수 있
 | 단위 | 하는 일 | 쓰는 것 | 의존 |
 |---|---|---|---|
 | `teach_program` | 점 추가·삭제·순서 변경·이름 변경, 파일 입출력, 두 관절 자세 사이를 축당 30° 이하 구간으로 나누기 | 표준 라이브러리 | 없음 |
+| `teach_motion` | 받은 상태로 관절 이력을 쌓고, 4.1 정지 판정과 4.4 "최근 2초 움직임" 판정, 점 캡처를 한다 | 표준 라이브러리 | `teach_program` |
 | `teach_player` | 재생 상태 기계. 매 구간마다 `RobotSession`을 통해 `move_joint`를 보내고, 상태로 도착을 판정한다 | `session.RobotSession`, `safety` | `teach_program` |
 | `teach_panel` | 화면, 버튼 활성화, 확인 창, 경고 표시 | tkinter | `teach_player`, `teach_program` |
 
