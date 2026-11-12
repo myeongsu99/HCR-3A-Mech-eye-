@@ -10,9 +10,9 @@ from teach.teach_program import Point, Program
 WIDE = [(-360.0, 360.0)] * 6
 
 
-def st(joint):
-    return RobotStatus(True, False, "ROBOT_STATE_IDLE", [float(v) for v in joint],
-                       [300.0, 0.0, 300.0], [180.0, 0.0, 0.0], speed=0.1)
+def st(joint, moving=False):
+    return RobotStatus(True, moving, "ROBOT_STATE_MOVING" if moving else "ROBOT_STATE_IDLE",
+                       [float(v) for v in joint], [300.0, 0.0, 300.0], [180.0, 0.0, 0.0], speed=0.1)
 
 
 def make_view(can_move=True, warnings=None):
@@ -217,6 +217,32 @@ class PlayerTests(unittest.TestCase):
         self.player = TeachPlayer(self.session, lambda: self.ranges, self.history, clock=lambda: self.now)
         self.history.add(st([0] * 6), self.now - 0.2)
         self.assertIn("2초", self.player.check_start(program(j1(5)), 0))
+
+    def run_moving(self, seconds, step_deg):
+        """ACK done; controller reports MOVING; joints advance step_deg per 0.1 s tick."""
+        self.session.busy = False
+        self.session.current_view = make_view(False, [])
+        joint = 0.0
+        for _ in range(int(seconds * 10)):
+            joint += step_deg
+            self.session.current_status = st(j1(joint), moving=True)
+            self.tick()
+
+    def test_stall_aborts_when_moving_but_joints_still(self):
+        self.player.start(program(j1(5)), 0, single=False)
+        self.tick()
+        self.run_moving(3.3, 0.0)   # e.g. pendant direct teaching: accepted, MOVING, arm still
+        self.assertEqual(self.player.state, "aborted")
+        self.assertIn("움직이지 않습니다", self.player.reason)
+        self.assertIn(DIRECT_TEACH_HINT, self.player.reason)
+        self.assertEqual(self.session.stopped, 1)
+
+    def test_no_stall_while_joints_advance(self):
+        self.player.start(program(j1(5)), 0, single=False)
+        self.tick()
+        self.run_moving(4.0, 0.02)  # slow but real motion (0.2 deg/s)
+        self.assertEqual(self.player.state, "running")
+        self.assertEqual(self.session.stopped, 0)
 
     def test_plan_reports_segment_count(self):
         current, target, segments = self.player.plan(program([0, 0, 0, -75, 0, 0]), 0)

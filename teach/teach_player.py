@@ -13,7 +13,12 @@ from teach.teach_program import Program, out_of_range, split_move
 
 DIRECT_TEACH_HINT = "직접교시 모드가 켜져 있으면 끄고 다시 시도하세요."
 SEGMENT_MAX_STEP = 29.0  # safety는 30° 초과를 거부한다. 읽은 값과 검사 시점 값의 차이를 고려해 여유를 둔다
-_BUSY_GRACE_SEC = 0.5  # 명령 뒤 세션이 바쁜 모습을 한 번도 못 보면 이만큼 기다린 뒤 도착 판정
+_BUSY_GRACE_SEC = 0.5
+# 직접교시 중에는 move_joint가 접수(SUCCESS_SET)되고 상태도 MOVING이 되지만 팔은 안 움직인다(2026-11-12 실측).
+# 그대로 기다리다 직접교시를 끄면 접수된 명령이 실행될 수 있으므로, MOVING인데 관절이 그대로면 중단한다.
+STALL_SEC = 3.0
+STALL_TOL = 0.05
+STALL_REASON = "명령을 접수했지만 팔이 움직이지 않습니다."  # 명령 뒤 세션이 바쁜 모습을 한 번도 못 보면 이만큼 기다린 뒤 도착 판정
 
 
 class TeachPlayer:
@@ -32,6 +37,9 @@ class TeachPlayer:
         self._sent = False
         self._seen_busy = False
         self._sent_at = 0.0
+        self._sent_joint = None
+        self._moving_since = None
+        self._progressed = False
 
     # ---------- 시작 ----------
 
@@ -88,14 +96,17 @@ class TeachPlayer:
         if view.warnings:
             self._abort(view.warnings[0])
             return lines
+        status = self._session.status()
         if self._sent:
+            if self._stalled(status, now):
+                self._abort(f"{STALL_REASON} {DIRECT_TEACH_HINT}")
+                return lines
             if not self._session.idle() or not view.can_move:
                 self._seen_busy = True
                 return lines
             if not self._seen_busy and now - self._sent_at < _BUSY_GRACE_SEC:
                 return lines
             self._sent = False
-        status = self._session.status()
         if status is None:
             return lines
         target = self._program.points[self.index].joint
@@ -105,7 +116,21 @@ class TeachPlayer:
         self._session.move_joint(split_move(status.joint, target, SEGMENT_MAX_STEP)[0])
         # RobotSession은 move_joint 호출 안에서 곧바로 바쁨 표시를 세운다
         self._sent, self._seen_busy, self._sent_at = True, not self._session.idle(), now
+        self._sent_joint, self._moving_since, self._progressed = list(status.joint), None, False
         return lines
+
+    def _stalled(self, status, now: float) -> bool:
+        """컨트롤러가 MOVING이라고 한 지 STALL_SEC가 지나도록 관절이 STALL_TOL 넘게 바뀐 적이 없는가."""
+        if status is None or self._progressed:
+            return False
+        if any(abs(a - b) > STALL_TOL for a, b in zip(status.joint, self._sent_joint)):
+            self._progressed = True
+            return False
+        if not status.moving:
+            return False
+        if self._moving_since is None:
+            self._moving_since = now
+        return now - self._moving_since >= STALL_SEC
 
     def _arrived(self) -> None:
         self.next_index = self.index + 1
