@@ -1,0 +1,116 @@
+"""경유점 재생 상태 기계. 스레드를 만들지 않고, 창의 갱신 루프가 session.tick() 다음에 tick()을 부른다.
+
+이동 명령과 안전 검사, 동작 완료 추적은 RobotSession(hcr3a_remote)이 한다. 여기서는
+'다음에 무엇을 보낼지'와 '언제 멈출지'만 정한다.
+"""
+import time
+from typing import Callable, List, Optional, Sequence, Tuple
+
+import teach.remote_path  # noqa: F401
+from panel_state import JOINT_TOLERANCE
+from teach.teach_motion import JointHistory
+from teach.teach_program import Program, out_of_range, split_move
+
+DIRECT_TEACH_HINT = "직접교시 모드가 켜져 있으면 끄고 다시 시도하세요."
+_BUSY_GRACE_SEC = 0.5  # 명령 뒤 세션이 바쁜 모습을 한 번도 못 보면 이만큼 기다린 뒤 도착 판정
+
+
+class TeachPlayer:
+    def __init__(self, session, joint_ranges: Callable[[], Sequence[Tuple[float, float]]],
+                 history: JointHistory, clock: Callable[[], float] = time.monotonic):
+        self._session = session
+        self._ranges = joint_ranges
+        self._history = history
+        self._clock = clock
+        self.state = "idle"
+        self.reason: Optional[str] = None
+        self.index: Optional[int] = None
+        self.next_index = 0
+        self._program: Optional[Program] = None
+        self._single = False
+        self._sent = False
+        self._seen_busy = False
+        self._sent_at = 0.0
+
+    # ---------- 시작 ----------
+
+    def check_start(self, program: Program, index: int) -> Optional[str]:
+        now = self._clock()
+        self._history.add(self._session.status(), now)
+        if not program.points or not 0 <= index < len(program.points):
+            return "재생할 점이 없습니다"
+        view = self._session.view()
+        if not view.can_move:
+            return view.warnings[0] if view.warnings else "지금은 이동할 수 없습니다"
+        if self._history.moved_within(now):
+            return "최근 2초 안에 팔이 움직였습니다. 손을 떼고 기다린 뒤 다시 누르세요"
+        return out_of_range(program, self._ranges())
+
+    def plan(self, program: Program, index: int) -> Tuple[List[float], List[float], int]:
+        current = list(self._session.status().joint)
+        target = list(program.points[index].joint)
+        return current, target, len(split_move(current, target))
+
+    def start(self, program: Program, index: int, single: bool) -> List[str]:
+        reason = self.check_start(program, index)
+        if reason:
+            self.state, self.reason = "aborted", reason
+            return []
+        lines = self._session.drain_notices()  # 시작 전에 쌓인 알림으로 바로 중단되지 않게
+        self._program, self.index, self._single = program, index, single
+        self.state, self.reason = "running", None
+        self._sent = False
+        return lines
+
+    def stop(self) -> None:
+        self._session.stop()
+        if self.state == "running":
+            self.state, self.reason = "aborted", "정지"
+
+    # ---------- 진행 ----------
+
+    def tick(self) -> List[str]:
+        now = self._clock()
+        self._history.add(self._session.status(), now)
+        lines = self._session.drain_notices()
+        if self.state != "running":
+            return lines
+        if lines:
+            reason = lines[0]
+            if "거부" in reason:
+                reason = f"{reason} {DIRECT_TEACH_HINT}"
+            self._abort(reason)
+            return lines
+        view = self._session.view()
+        if view.warnings:
+            self._abort(view.warnings[0])
+            return lines
+        if self._sent:
+            if not self._session.idle() or not view.can_move:
+                self._seen_busy = True
+                return lines
+            if not self._seen_busy and now - self._sent_at < _BUSY_GRACE_SEC:
+                return lines
+            self._sent = False
+        status = self._session.status()
+        if status is None:
+            return lines
+        target = self._program.points[self.index].joint
+        if all(abs(a - b) <= JOINT_TOLERANCE for a, b in zip(status.joint, target)):
+            self._arrived()
+            return lines
+        self._session.move_joint(split_move(status.joint, target)[0])
+        # RobotSession은 move_joint 호출 안에서 곧바로 바쁨 표시를 세운다
+        self._sent, self._seen_busy, self._sent_at = True, not self._session.idle(), now
+        return lines
+
+    def _arrived(self) -> None:
+        self.next_index = self.index + 1
+        if self._single or self.next_index >= len(self._program.points):
+            self.state = "done"
+        else:
+            self.index = self.next_index
+
+    def _abort(self, reason: str) -> None:
+        self._session.stop()
+        self.state, self.reason = "aborted", reason
