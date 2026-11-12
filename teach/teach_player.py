@@ -3,6 +3,7 @@
 이동 명령과 안전 검사, 동작 완료 추적은 RobotSession(hcr3a_remote)이 한다. 여기서는
 '다음에 무엇을 보낼지'와 '언제 멈출지'만 정한다.
 """
+import math
 import time
 from typing import Callable, List, Optional, Sequence, Tuple
 
@@ -37,7 +38,8 @@ class TeachPlayer:
         self._sent = False
         self._seen_busy = False
         self._sent_at = 0.0
-        self._sent_joint = None
+        self._segment = None
+        self._start_gap = 0.0
         self._moving_since = None
         self._progressed = False
 
@@ -113,17 +115,23 @@ class TeachPlayer:
         if all(abs(a - b) <= JOINT_TOLERANCE for a, b in zip(status.joint, target)):
             self._arrived()
             return lines
-        self._session.move_joint(split_move(status.joint, target, SEGMENT_MAX_STEP)[0])
+        segment = split_move(status.joint, target, SEGMENT_MAX_STEP)[0]
+        self._session.move_joint(segment)
         # RobotSession은 move_joint 호출 안에서 곧바로 바쁨 표시를 세운다
         self._sent, self._seen_busy, self._sent_at = True, not self._session.idle(), now
-        self._sent_joint, self._moving_since, self._progressed = list(status.joint), None, False
+        self._segment, self._moving_since, self._progressed = segment, None, False
+        self._start_gap = math.dist(status.joint, segment)
         return lines
 
     def _stalled(self, status, now: float) -> bool:
-        """컨트롤러가 MOVING이라고 한 지 STALL_SEC가 지나도록 관절이 STALL_TOL 넘게 바뀐 적이 없는가."""
+        """컨트롤러가 MOVING이라고 한 지 STALL_SEC가 지나도록 목표 쪽으로 STALL_TOL 넘게 다가간 적이 없는가.
+
+        관절이 바뀐 것만으로는 진행으로 보지 않는다. 직접교시 중 카메라 무게로 팔이 처지면
+        관절은 바뀌지만 목표와는 가까워지지 않는다(2026-11-12 실측).
+        """
         if status is None or self._progressed:
             return False
-        if any(abs(a - b) > STALL_TOL for a, b in zip(status.joint, self._sent_joint)):
+        if self._start_gap - math.dist(status.joint, self._segment) > STALL_TOL:
             self._progressed = True
             return False
         if not status.moving:

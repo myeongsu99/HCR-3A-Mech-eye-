@@ -237,6 +237,21 @@ class PlayerTests(unittest.TestCase):
         self.assertIn(DIRECT_TEACH_HINT, self.player.reason)
         self.assertEqual(self.session.stopped, 1)
 
+    def test_stall_not_defeated_by_sagging_arm(self):
+        # real test 20:40:10: in direct teaching the camera weight made J2/J3 sink while
+        # the controller said MOVING; that change must not count as progress
+        self.player.start(program(j1(5)), 0, single=False)
+        self.tick()
+        self.session.busy = False
+        self.session.current_view = make_view(False, [])
+        sag = 0.0
+        for _ in range(33):
+            sag -= 0.03
+            self.session.current_status = st([0, sag, -sag, 0, 0, 0], moving=True)
+            self.tick()
+        self.assertEqual(self.player.state, "aborted")
+        self.assertIn("움직이지 않습니다", self.player.reason)
+
     def test_no_stall_while_joints_advance(self):
         self.player.start(program(j1(5)), 0, single=False)
         self.tick()
