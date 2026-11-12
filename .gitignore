@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+spike/camera/output/
+.omc/
+spike/robot/logs/
+spike/calib/output/
+teach/logs/
