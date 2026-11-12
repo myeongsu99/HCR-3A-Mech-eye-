@@ -39,7 +39,9 @@ class TeachPanel:
         self.history = JointHistory()
         self.player = TeachPlayer(session, joint_ranges, self.history, clock=clock)
         self.log_lines = []
+        self.program_dirty = False
         self._shown_reason = None
+        self._logged_done = True
         self._after_id = None
 
         root.title("HCR-3A 점 저장·재생")
@@ -154,14 +156,22 @@ class TeachPanel:
             self.list_box.selection_set(select)
             self.list_box.see(select)
 
+    def _unsaved_ok(self, action: str) -> bool:
+        if not (self.program_dirty and self.program.points):
+            return True
+        return self.confirm("저장 안 된 점", f"저장하지 않은 점은 사라집니다. {action}?")
+
     def save_point(self):
+        status, now = self.session.status(), self.clock()
+        self.history.add(status, now)  # 캡처할 상태도 정지 판정에 들어가게
         try:
-            point = capture_point(self.session.status(), self.history, self.clock(), self.program.next_name(),
+            point = capture_point(status, self.history, now, self.program.next_name(),
                                   datetime.now().isoformat(timespec="seconds"))
         except CaptureRejected as exc:
             self._log(f"점 저장 안 됨: {exc}")
             return
         self.program.add(point)
+        self.program_dirty = True
         self._show_points(len(self.program.points) - 1)
         self._log(f"{point.name} 저장: {_format(point.joint)}")
 
@@ -169,11 +179,13 @@ class TeachPanel:
         index = self._selected()
         if index is not None:
             self.program.remove(index)
+            self.program_dirty = True
             self._show_points(min(index, len(self.program.points) - 1))
 
     def move_point(self, delta: int):
         index = self._selected()
         if index is not None:
+            self.program_dirty = True
             self._show_points(self.program.move(index, delta))
 
     def rename_point(self, name: str):
@@ -186,12 +198,14 @@ class TeachPanel:
         except ProgramError as exc:
             self._log(str(exc))
             return
+        self.program_dirty = True
         self._show_points(index)
 
     def new_program(self):
-        if self.program.points and not self.confirm("새 목록", "저장하지 않은 점은 사라집니다. 계속할까요?"):
+        if not self._unsaved_ok("새 목록을 만들까요"):
             return
         self.program = Program()
+        self.program_dirty = False
         self.player.next_index = 0
         self._show_points()
 
@@ -205,9 +219,12 @@ class TeachPanel:
         except (OSError, ValueError) as exc:
             self._log(f"저장 실패: {exc}")
             return
+        self.program_dirty = False
         self._log(f"저장: {path}")
 
     def open_file(self):
+        if not self._unsaved_ok("다른 파일을 불러올까요"):
+            return
         path = self.ask_open(initialdir=PROGRAM_DIR, filetypes=_FILE_TYPES)
         if not path:
             return
@@ -217,6 +234,7 @@ class TeachPanel:
             self._log(f"불러오기 실패: {exc}")
             return
         self.player.next_index = 0
+        self.program_dirty = False
         self._show_points()
         self._log(f"불러옴: {path} ({len(self.program.points)}개)")
 
@@ -267,11 +285,16 @@ class TeachPanel:
             return
         for line in self.player.start(self.program, index, single):
             self._log(line)
-        self._log(f"재생 시작: {name}")
+        if self.player.state == "running":
+            self._logged_done = False
+            self._log(f"재생 시작: {name}")
 
     # ---------- 닫기, 갱신 ----------
 
     def on_close(self):
+        if not self._unsaved_ok("창을 닫을까요"):
+            return
+        self.player.stop()  # 정지 확인 창이 떠 있는 동안 재생이 이어지지 않게
         if self.session.shutdown():
             self.destroy()
             return
@@ -299,8 +322,8 @@ class TeachPanel:
             self._shown_reason = self.player.reason
             if self.player.reason:
                 self._log(f"재생 중단: {self.player.reason}")
-        if self.player.state == "done" and self._shown_reason != "done":
-            self._shown_reason = "done"
+        if self.player.state == "done" and not self._logged_done:
+            self._logged_done = True
             self._log("재생 완료")
 
         connected = view.can_disconnect

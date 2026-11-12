@@ -12,6 +12,7 @@ from teach.teach_motion import JointHistory
 from teach.teach_program import Program, out_of_range, split_move
 
 DIRECT_TEACH_HINT = "직접교시 모드가 켜져 있으면 끄고 다시 시도하세요."
+SEGMENT_MAX_STEP = 29.0  # safety는 30° 초과를 거부한다. 읽은 값과 검사 시점 값의 차이를 고려해 여유를 둔다
 _BUSY_GRACE_SEC = 0.5  # 명령 뒤 세션이 바쁜 모습을 한 번도 못 보면 이만큼 기다린 뒤 도착 판정
 
 
@@ -42,6 +43,8 @@ class TeachPlayer:
         view = self._session.view()
         if not view.can_move:
             return view.warnings[0] if view.warnings else "지금은 이동할 수 없습니다"
+        if not self._history.covers(now):
+            return "팔이 멈춰 있는지 2초 동안 확인하지 못했습니다. 잠시 뒤 다시 누르세요"
         if self._history.moved_within(now):
             return "최근 2초 안에 팔이 움직였습니다. 손을 떼고 기다린 뒤 다시 누르세요"
         return out_of_range(program, self._ranges())
@@ -49,7 +52,7 @@ class TeachPlayer:
     def plan(self, program: Program, index: int) -> Tuple[List[float], List[float], int]:
         current = list(self._session.status().joint)
         target = list(program.points[index].joint)
-        return current, target, len(split_move(current, target))
+        return current, target, len(split_move(current, target, SEGMENT_MAX_STEP))
 
     def start(self, program: Program, index: int, single: bool) -> List[str]:
         reason = self.check_start(program, index)
@@ -99,7 +102,7 @@ class TeachPlayer:
         if all(abs(a - b) <= JOINT_TOLERANCE for a, b in zip(status.joint, target)):
             self._arrived()
             return lines
-        self._session.move_joint(split_move(status.joint, target)[0])
+        self._session.move_joint(split_move(status.joint, target, SEGMENT_MAX_STEP)[0])
         # RobotSession은 move_joint 호출 안에서 곧바로 바쁨 표시를 세운다
         self._sent, self._seen_busy, self._sent_at = True, not self._session.idle(), now
         return lines

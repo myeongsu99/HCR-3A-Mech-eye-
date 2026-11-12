@@ -70,6 +70,8 @@ class PlayerTests(unittest.TestCase):
         self.session = FakeSession()
         self.ranges = WIDE
         self.history = JointHistory()
+        for i in range(12):
+            self.history.add(st([0] * 6), self.now - 2.2 + i * 0.2)
         self.player = TeachPlayer(self.session, lambda: self.ranges, self.history, clock=lambda: self.now)
 
     def tick(self, n=1):
@@ -102,10 +104,10 @@ class PlayerTests(unittest.TestCase):
     def test_next_segment_from_actual_joints(self):
         self.player.start(program(j1(60)), 0, single=False)
         self.tick()
-        self.assertAlmostEqual(self.session.sent[0][0], 30)
-        self.session.arrive(j1(29.6))
+        self.assertAlmostEqual(self.session.sent[0][0], 20)
+        self.session.arrive(j1(19.6))
         self.tick()
-        self.assertAlmostEqual(self.session.sent[1][0], 44.8)
+        self.assertAlmostEqual(self.session.sent[1][0], 39.8)
 
     def test_single_step_advances_next_index(self):
         self.player.start(program(j1(5), j1(10)), 0, single=True)
@@ -195,6 +197,26 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(len(self.session.sent), 1)  # under 0.5 s: still waiting
         self.tick(5)
         self.assertEqual(self.session.sent[1][0], 10)
+
+    def test_exact_30_degree_move_keeps_margin(self):
+        self.player.start(program(j1(30.000000000000014)), 0, single=False)
+        self.tick()
+        self.assertAlmostEqual(self.session.sent[0][0], 15)
+
+    def test_waits_while_tracker_active(self):
+        self.player.start(program(j1(5)), 0, single=False)
+        self.tick()
+        self.session.busy = False                       # ACK done, robot still moving
+        self.session.current_view = make_view(False, [])
+        self.tick(5)
+        self.assertEqual(len(self.session.sent), 1)
+        self.assertEqual(self.player.state, "running")
+
+    def test_start_rejected_without_two_seconds_of_status(self):
+        self.history = JointHistory()
+        self.player = TeachPlayer(self.session, lambda: self.ranges, self.history, clock=lambda: self.now)
+        self.history.add(st([0] * 6), self.now - 0.2)
+        self.assertIn("2초", self.player.check_start(program(j1(5)), 0))
 
     def test_plan_reports_segment_count(self):
         current, target, segments = self.player.plan(program([0, 0, 0, -75, 0, 0]), 0)

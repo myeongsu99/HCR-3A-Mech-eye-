@@ -47,9 +47,11 @@ class FakeSession:
         notices, self.notices = self.notices, []
         return notices
 
+    shutdown_result = True
+
     def shutdown(self, timeout=2.0):
         self.calls.append(("shutdown", (timeout,)))
-        return True
+        return self.shutdown_result
 
 
 class TeachPanelTests(unittest.TestCase):
@@ -80,7 +82,7 @@ class TeachPanelTests(unittest.TestCase):
         self.confirms.append((title, text))
         return self.answer
 
-    def feed_still(self, joint=(0,) * 6, count=3):
+    def feed_still(self, joint=(0,) * 6, count=12):
         for _ in range(count):
             self.now += 0.2
             self.session.current_status = st(joint)
@@ -94,6 +96,10 @@ class TeachPanelTests(unittest.TestCase):
 
     def test_save_point_rejected_logs_reason(self):
         self.feed_still(count=1)
+        self.panel.save_point()
+        self.assertEqual(self.panel.program.points, [])
+        self.feed_still(count=3)
+        self.session.current_status = st([0.3, 0, 0, 0, 0, 0])   # newer than history, arm moved
         self.panel.save_point()
         self.assertEqual(self.panel.program.points, [])
         self.assertIn("움직이고", self.panel.log_lines[-1])
@@ -133,6 +139,50 @@ class TeachPanelTests(unittest.TestCase):
                        self.panel.open_file_button, self.panel.save_point_button):
             self.assertEqual(str(button.cget("state")), "disabled")
         self.assertEqual(str(self.panel.stop_button.cget("state")), "normal")
+
+    def start_run(self, joint=5.0):
+        self.panel.program.add(Point("P1", [joint, 0, 0, 0, 0, 0], [0.0] * 6, "t"))
+        self.feed_still()
+        self.panel.play_all()
+        self.panel.refresh()
+
+    def test_close_during_run_stops_replay(self):
+        self.start_run()
+        self.panel.program_dirty = False
+        self.session.shutdown_result = False
+        self.answer = False
+        self.session.busy = False
+        self.panel.on_close()
+        self.assertEqual(self.panel.player.state, "aborted")
+        sent = self.session.names().count("move_joint")
+        self.now += 1.0
+        self.panel.refresh()
+        self.assertEqual(self.session.names().count("move_joint"), sent)
+
+    def test_done_logged_once(self):
+        self.start_run()
+        self.session.busy = False
+        self.session.current_status = st([5.0, 0, 0, 0, 0, 0])
+        for _ in range(10):
+            self.now += 0.1
+            self.panel.refresh()
+        self.assertEqual(self.panel.player.state, "done")
+        self.assertEqual(self.panel.log_lines.count("재생 완료"), 1)
+
+    def test_open_file_asks_when_unsaved(self):
+        self.feed_still()
+        self.panel.save_point()
+        self.answer = False
+        self.panel.open_file()
+        self.assertEqual(len(self.panel.program.points), 1)
+        self.assertEqual(self.confirms[-1][0], "저장 안 된 점")
+
+    def test_close_asks_when_unsaved(self):
+        self.feed_still()
+        self.panel.save_point()
+        self.answer = False
+        self.panel.on_close()
+        self.assertNotIn("shutdown", self.session.names())
 
     def test_escape_key_stops(self):
         self.root.update()

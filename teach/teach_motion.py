@@ -41,6 +41,11 @@ class JointHistory:
         recent, spread = self._spread(now, window)
         return len(recent) >= min_samples and spread <= tol
 
+    def covers(self, now: float, window: float = 2.0, min_samples: int = 8, slack: float = 0.3) -> bool:
+        """창 전체를 실제로 지켜봤는가. 표본이 적으면 '안 움직였다'고 말할 수 없다."""
+        recent = [t for t, _ in self._samples if t >= now - window]
+        return len(recent) >= min_samples and recent[0] <= now - window + slack
+
     def moved_within(self, now: float, window: float = 2.0, tol: float = 0.05) -> bool:
         _, spread = self._spread(now, window)
         return spread > tol
