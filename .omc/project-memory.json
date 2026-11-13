@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastScanned": 1794378691635,
+  "lastScanned": 1794487790032,
   "projectRoot": "C:\\Users\\135\\Documents\\GitHub\\HCR-3A(Mech-eye)",
   "techStack": {
     "languages": [],
@@ -24,14 +24,257 @@
   "structure": {
     "isMonorepo": false,
     "workspaces": [],
-    "mainDirectories": [],
+    "mainDirectories": [
+      "docs"
+    ],
     "gitBranches": {
       "defaultBranch": "main",
       "branchingStrategy": null
     }
   },
   "customNotes": [],
-  "directoryMap": {},
-  "hotPaths": [],
+  "directoryMap": {
+    "docs": {
+      "path": "docs",
+      "purpose": "Documentation",
+      "fileCount": 0,
+      "lastAccessed": 1794487790008,
+      "keyFiles": []
+    },
+    "programs": {
+      "path": "programs",
+      "purpose": null,
+      "fileCount": 2,
+      "lastAccessed": 1794487790009,
+      "keyFiles": [
+        "practice1.json"
+      ]
+    },
+    "spike": {
+      "path": "spike",
+      "purpose": null,
+      "fileCount": 0,
+      "lastAccessed": 1794487790009,
+      "keyFiles": []
+    },
+    "teach": {
+      "path": "teach",
+      "purpose": null,
+      "fileCount": 6,
+      "lastAccessed": 1794487790009,
+      "keyFiles": [
+        "remote_path.py",
+        "teach_motion.py",
+        "teach_panel.py",
+        "teach_player.py",
+        "teach_program.py"
+      ]
+    },
+    "teach\\tests": {
+      "path": "teach\\tests",
+      "purpose": "Test files",
+      "fileCount": 5,
+      "lastAccessed": 1794487790010,
+      "keyFiles": [
+        "test_teach_motion.py",
+        "test_teach_panel.py",
+        "test_teach_player.py"
+      ]
+    }
+  },
+  "hotPaths": [
+    {
+      "path": "spike/camera/capture_once.py",
+      "accessCount": 1,
+      "lastAccessed": 1794397075967,
+      "type": "file"
+    },
+    {
+      "path": "spike/camera/live_view.py",
+      "accessCount": 1,
+      "lastAccessed": 1794397235051,
+      "type": "file"
+    },
+    {
+      "path": "spike/camera/output/exposure_sweep/final.png",
+      "accessCount": 1,
+      "lastAccessed": 1794397736582,
+      "type": "file"
+    },
+    {
+      "path": "spike/camera/output/exposure_sweep/exposure_08.0ms.png",
+      "accessCount": 1,
+      "lastAccessed": 1794397737221,
+      "type": "file"
+    },
+    {
+      "path": "spike/camera/output/exposure_sweep/final_7ms.png",
+      "accessCount": 1,
+      "lastAccessed": 1794397899423,
+      "type": "file"
+    },
+    {
+      "path": "hand_eye_calibration.py",
+      "accessCount": 1,
+      "lastAccessed": 1794475891653,
+      "type": "file"
+    },
+    {
+      "path": ".venv/Lib/site-packages/mecheye/area_scan_3d_camera_utils.py",
+      "accessCount": 1,
+      "lastAccessed": 1794475906980,
+      "type": "file"
+    },
+    {
+      "path": "spike/camera/board_placement.py",
+      "accessCount": 1.999794804563812,
+      "lastAccessed": 1794476314514,
+      "type": "file"
+    },
+    {
+      "path": "spike/camera/output/board_placement.png",
+      "accessCount": 1.999745541467314,
+      "lastAccessed": 1794476331529,
+      "type": "file"
+    },
+    {
+      "path": "spike/calib/make_charuco.py",
+      "accessCount": 1,
+      "lastAccessed": 1794476732965,
+      "type": "file"
+    },
+    {
+      "path": "spike/calib/board/charuco_7x5_25mm_A4.png",
+      "accessCount": 1,
+      "lastAccessed": 1794476744192,
+      "type": "file"
+    },
+    {
+      "path": "spike/calib/check_charuco.py",
+      "accessCount": 1.9998334258981045,
+      "lastAccessed": 1794477066100,
+      "type": "file"
+    },
+    {
+      "path": "spike/calib/output/charuco_check.png",
+      "accessCount": 2.5905161187478827,
+      "lastAccessed": 1794542569106,
+      "type": "file"
+    },
+    {
+      "path": "spike/robot/step1_query.py",
+      "accessCount": 1,
+      "lastAccessed": 1794477403875,
+      "type": "file"
+    },
+    {
+      "path": "spike/robot/step2_speed.py",
+      "accessCount": 1,
+      "lastAccessed": 1794477619300,
+      "type": "file"
+    },
+    {
+      "path": "spike/robot/spike_direct_teach_monitor.py",
+      "accessCount": 1,
+      "lastAccessed": 1794480702494,
+      "type": "file"
+    },
+    {
+      "path": "spike/robot/logs/spike_teach_20261112_195645.png",
+      "accessCount": 1,
+      "lastAccessed": 1794481054956,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-11-12-teach-replay-design.md",
+      "accessCount": 4.994220813382107,
+      "lastAccessed": 1794481482823,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-11-12-teach-replay.md",
+      "accessCount": 1,
+      "lastAccessed": 1794481461693,
+      "type": "file"
+    },
+    {
+      "path": ".superpowers/sdd/2026-11-12-teach-replay/task-1-brief.md",
+      "accessCount": 1,
+      "lastAccessed": 1794481600453,
+      "type": "file"
+    },
+    {
+      "path": "teach/teach_program.py",
+      "accessCount": 1,
+      "lastAccessed": 1794481645261,
+      "type": "file"
+    },
+    {
+      "path": "teach/remote_path.py",
+      "accessCount": 1,
+      "lastAccessed": 1794481690647,
+      "type": "file"
+    },
+    {
+      "path": "teach/teach_motion.py",
+      "accessCount": 1,
+      "lastAccessed": 1794481691398,
+      "type": "file"
+    },
+    {
+      "path": "teach/teach_player.py",
+      "accessCount": 1.9999000201220327,
+      "lastAccessed": 1794481776480,
+      "type": "file"
+    },
+    {
+      "path": "teach/teach_panel.py",
+      "accessCount": 1,
+      "lastAccessed": 1794481869796,
+      "type": "file"
+    },
+    {
+      "path": "teach/tests/test_teach_panel.py",
+      "accessCount": 1,
+      "lastAccessed": 1794481886744,
+      "type": "file"
+    },
+    {
+      "path": "HCR-3A_정리.md",
+      "accessCount": 5.058859836736298,
+      "lastAccessed": 1794554544517,
+      "type": "file"
+    },
+    {
+      "path": "spike/calib/test_handeye_math.py",
+      "accessCount": 1,
+      "lastAccessed": 1794554933588,
+      "type": "file"
+    },
+    {
+      "path": "spike/calib/handeye_math.py",
+      "accessCount": 1,
+      "lastAccessed": 1794554976773,
+      "type": "file"
+    },
+    {
+      "path": "spike/calib/test_hand_eye_collect.py",
+      "accessCount": 1.9993597899758524,
+      "lastAccessed": 1794555141223,
+      "type": "file"
+    },
+    {
+      "path": "spike/calib/hand_eye_collect.py",
+      "accessCount": 1,
+      "lastAccessed": 1794555127105,
+      "type": "file"
+    },
+    {
+      "path": "spike/calib/hand_eye_solve.py",
+      "accessCount": 1,
+      "lastAccessed": 1794555159366,
+      "type": "file"
+    }
+  ],
   "userDirectives": []
 }

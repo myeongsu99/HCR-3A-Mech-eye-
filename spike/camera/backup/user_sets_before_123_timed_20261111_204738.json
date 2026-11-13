@@ -1,0 +1,563 @@
+{
+	"configs" : 
+	[
+		{
+			"AcquisitionFrameCount" : 1,
+			"AcquisitionMode" : 0,
+			"AntiFlickerMode" : 0,
+			"DepthHoleFilling" : 0,
+			"DepthRange" : 
+			[
+				200,
+				1000
+			],
+			"DepthSmooth" : 0,
+			"DepthSurfaceNoiseRemoval" : 0,
+			"DeviceScanType" : 0,
+			"DeviceTemperatureSelector" : 0,
+			"DistortionCorrection" : 0,
+			"EdgeArtifactRemoval" : false,
+			"EnableDistortionCorrection" : false,
+			"EnableGapFilling" : false,
+			"FringeContrastThreshold" : 3,
+			"FringeMinThreshold" : 1,
+			"GapSize" : 0,
+			"GenicamScan3dCoordinateTransformEnable" : false,
+			"GenicamScan3dTransformValueRotationX" : 0,
+			"GenicamScan3dTransformValueRotationY" : 0,
+			"GenicamScan3dTransformValueRotationZ" : 0,
+			"GenicamScan3dTransformValueTranslationX" : 0,
+			"GenicamScan3dTransformValueTranslationY" : 0,
+			"GenicamScan3dTransformValueTranslationZ" : 0,
+			"GroupDlpPowerLevelArray" : 
+			[
+				100,
+				100
+			],
+			"GroupScan3DExposureTimeArray" : 
+			[
+				20,
+				20
+			],
+			"GroupScan3DGainArray" : 
+			[
+				0,
+				0
+			],
+			"ImageComponentEnable" : 
+			[
+				1,
+				0,
+				0
+			],
+			"ImageComponentSelector" : 0,
+			"LargeGradNoiseRemoval" : 0,
+			"PhaseClusterOutlierRemoval" : 0,
+			"PhasePitchVForCalib" : 16,
+			"PointCloudEdgePreservation" : 1,
+			"PointCloudGapFilling" : 2,
+			"PointCloudNoiseRemoval" : 1,
+			"PointCloudOutlierRemoval" : 1,
+			"PointCloudSurfaceSmoothing" : 2,
+			"ProjectorFringeCodingMode" : 0,
+			"ProjectorLightColor" : 1,
+			"ProjectorPowerLevel" : 0,
+			"ProjectorSelectionMode" : 1,
+			"ProjectorSelector" : 0,
+			"RangeImagePixelFormat" : 36700345,
+			"Scan2DExpectedGrayValue" : 100,
+			"Scan2DExposureMode" : 1,
+			"Scan2DExposureTime" : 30,
+			"Scan2DFlashAcquisitionMode" : 1,
+			"Scan2DFlashExposureTime" : 20,
+			"Scan2DGain" : 0,
+			"Scan2DHDRExposureSequence" : "30ms",
+			"Scan2DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DSharpenFactor" : 0,
+			"Scan2DTextureRoleExpectedGrayValue" : 100,
+			"Scan2DTextureRoleExposureMode" : 1,
+			"Scan2DTextureRoleExposureTime" : 30,
+			"Scan2DTextureRoleGain" : 0,
+			"Scan2DTextureRoleHDRExposureSequence" : "30ms",
+			"Scan2DTextureRoleROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DTextureRoleToneMappingEnable" : false,
+			"Scan2DToneMappingEnable" : false,
+			"Scan3D10BitEnable" : false,
+			"Scan3DBinningEnable" : false,
+			"Scan3DExposureCount" : 1,
+			"Scan3DExposureTime" : 8,
+			"Scan3DExposureTime2" : 5,
+			"Scan3DExposureTime3" : 10,
+			"Scan3DGain" : 0,
+			"Scan3DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"SpuriousPhaseRemoval" : 0,
+			"objectName" : "default",
+			"templateName" : ""
+		},
+		{
+			"AcquisitionFrameCount" : 1,
+			"AcquisitionMode" : 0,
+			"AntiFlickerMode" : 0,
+			"DepthHoleFilling" : 0,
+			"DepthRange" : 
+			[
+				200,
+				1000
+			],
+			"DepthSmooth" : 0,
+			"DepthSurfaceNoiseRemoval" : 0,
+			"DeviceScanType" : 0,
+			"DeviceTemperatureSelector" : 0,
+			"DistortionCorrection" : 0,
+			"EdgeArtifactRemoval" : false,
+			"EnableDistortionCorrection" : false,
+			"EnableGapFilling" : false,
+			"FringeContrastThreshold" : 3,
+			"FringeMinThreshold" : 1,
+			"GapSize" : 0,
+			"GenicamScan3dCoordinateTransformEnable" : false,
+			"GenicamScan3dTransformValueRotationX" : 0,
+			"GenicamScan3dTransformValueRotationY" : 0,
+			"GenicamScan3dTransformValueRotationZ" : 0,
+			"GenicamScan3dTransformValueTranslationX" : 0,
+			"GenicamScan3dTransformValueTranslationY" : 0,
+			"GenicamScan3dTransformValueTranslationZ" : 0,
+			"GroupDlpPowerLevelArray" : 
+			[
+				100,
+				100
+			],
+			"GroupScan3DExposureTimeArray" : 
+			[
+				20,
+				20
+			],
+			"GroupScan3DGainArray" : 
+			[
+				0,
+				0
+			],
+			"ImageComponentEnable" : 
+			[
+				1,
+				0,
+				0
+			],
+			"ImageComponentSelector" : 0,
+			"LargeGradNoiseRemoval" : 0,
+			"PhaseClusterOutlierRemoval" : 0,
+			"PhasePitchVForCalib" : 16,
+			"PointCloudEdgePreservation" : 1,
+			"PointCloudGapFilling" : 2,
+			"PointCloudNoiseRemoval" : 1,
+			"PointCloudOutlierRemoval" : 1,
+			"PointCloudSurfaceSmoothing" : 2,
+			"ProjectorFringeCodingMode" : 0,
+			"ProjectorLightColor" : 1,
+			"ProjectorPowerLevel" : 0,
+			"ProjectorSelectionMode" : 1,
+			"ProjectorSelector" : 0,
+			"RangeImagePixelFormat" : 36700345,
+			"Scan2DExpectedGrayValue" : 150,
+			"Scan2DExposureMode" : 2,
+			"Scan2DExposureTime" : 7.9000000000000004,
+			"Scan2DFlashAcquisitionMode" : 1,
+			"Scan2DFlashExposureTime" : 20,
+			"Scan2DGain" : 0,
+			"Scan2DHDRExposureSequence" : "30ms",
+			"Scan2DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DSharpenFactor" : 0,
+			"Scan2DTextureRoleExpectedGrayValue" : 150,
+			"Scan2DTextureRoleExposureMode" : 2,
+			"Scan2DTextureRoleExposureTime" : 7.9000000000000004,
+			"Scan2DTextureRoleGain" : 0,
+			"Scan2DTextureRoleHDRExposureSequence" : "30ms",
+			"Scan2DTextureRoleROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DTextureRoleToneMappingEnable" : true,
+			"Scan2DToneMappingEnable" : true,
+			"Scan3D10BitEnable" : false,
+			"Scan3DBinningEnable" : false,
+			"Scan3DExposureCount" : 1,
+			"Scan3DExposureTime" : 5,
+			"Scan3DExposureTime2" : 5,
+			"Scan3DExposureTime3" : 10,
+			"Scan3DGain" : 0,
+			"Scan3DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"SpuriousPhaseRemoval" : 0,
+			"objectName" : "calib",
+			"templateName" : ""
+		},
+		{
+			"AcquisitionFrameCount" : 1,
+			"AcquisitionMode" : 0,
+			"AntiFlickerMode" : 0,
+			"DepthHoleFilling" : 0,
+			"DepthRange" : 
+			[
+				200,
+				1000
+			],
+			"DepthSmooth" : 0,
+			"DepthSurfaceNoiseRemoval" : 0,
+			"DeviceScanType" : 0,
+			"DeviceTemperatureSelector" : 0,
+			"DistortionCorrection" : 0,
+			"EdgeArtifactRemoval" : false,
+			"EnableDistortionCorrection" : false,
+			"EnableGapFilling" : false,
+			"FringeContrastThreshold" : 3,
+			"FringeMinThreshold" : 1,
+			"GapSize" : 0,
+			"GenicamScan3dCoordinateTransformEnable" : false,
+			"GenicamScan3dTransformValueRotationX" : 0,
+			"GenicamScan3dTransformValueRotationY" : 0,
+			"GenicamScan3dTransformValueRotationZ" : 0,
+			"GenicamScan3dTransformValueTranslationX" : 0,
+			"GenicamScan3dTransformValueTranslationY" : 0,
+			"GenicamScan3dTransformValueTranslationZ" : 0,
+			"GroupDlpPowerLevelArray" : 
+			[
+				100,
+				100
+			],
+			"GroupScan3DExposureTimeArray" : 
+			[
+				20,
+				20
+			],
+			"GroupScan3DGainArray" : 
+			[
+				0,
+				0
+			],
+			"ImageComponentEnable" : 
+			[
+				1,
+				0,
+				0
+			],
+			"ImageComponentSelector" : 0,
+			"LargeGradNoiseRemoval" : 0,
+			"PhaseClusterOutlierRemoval" : 0,
+			"PhasePitchVForCalib" : 16,
+			"PointCloudEdgePreservation" : 1,
+			"PointCloudGapFilling" : 2,
+			"PointCloudNoiseRemoval" : 2,
+			"PointCloudOutlierRemoval" : 1,
+			"PointCloudSurfaceSmoothing" : 2,
+			"ProjectorFringeCodingMode" : 0,
+			"ProjectorLightColor" : 1,
+			"ProjectorPowerLevel" : 0,
+			"ProjectorSelectionMode" : 1,
+			"ProjectorSelector" : 0,
+			"RangeImagePixelFormat" : 36700345,
+			"Scan2DExpectedGrayValue" : 100,
+			"Scan2DExposureMode" : 0,
+			"Scan2DExposureTime" : 5,
+			"Scan2DFlashAcquisitionMode" : 1,
+			"Scan2DFlashExposureTime" : 20,
+			"Scan2DGain" : 5,
+			"Scan2DHDRExposureSequence" : "30ms",
+			"Scan2DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DSharpenFactor" : 0,
+			"Scan2DTextureRoleExpectedGrayValue" : 100,
+			"Scan2DTextureRoleExposureMode" : 0,
+			"Scan2DTextureRoleExposureTime" : 5,
+			"Scan2DTextureRoleGain" : 5,
+			"Scan2DTextureRoleHDRExposureSequence" : "30ms",
+			"Scan2DTextureRoleROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DTextureRoleToneMappingEnable" : false,
+			"Scan2DToneMappingEnable" : false,
+			"Scan3D10BitEnable" : false,
+			"Scan3DBinningEnable" : false,
+			"Scan3DExposureCount" : 1,
+			"Scan3DExposureTime" : 15,
+			"Scan3DExposureTime2" : 5,
+			"Scan3DExposureTime3" : 10,
+			"Scan3DGain" : 5,
+			"Scan3DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"SpuriousPhaseRemoval" : 0,
+			"objectName" : "Charging port locating",
+			"templateName" : "Charging port locating"
+		},
+		{
+			"AcquisitionFrameCount" : 1,
+			"AcquisitionMode" : 0,
+			"AntiFlickerMode" : 0,
+			"DepthHoleFilling" : 0,
+			"DepthRange" : 
+			[
+				200,
+				1000
+			],
+			"DepthSmooth" : 0,
+			"DepthSurfaceNoiseRemoval" : 0,
+			"DeviceScanType" : 0,
+			"DeviceTemperatureSelector" : 0,
+			"DistortionCorrection" : 0,
+			"EdgeArtifactRemoval" : false,
+			"EnableDistortionCorrection" : false,
+			"EnableGapFilling" : false,
+			"FringeContrastThreshold" : 3,
+			"FringeMinThreshold" : 1,
+			"GapSize" : 0,
+			"GenicamScan3dCoordinateTransformEnable" : false,
+			"GenicamScan3dTransformValueRotationX" : 0,
+			"GenicamScan3dTransformValueRotationY" : 0,
+			"GenicamScan3dTransformValueRotationZ" : 0,
+			"GenicamScan3dTransformValueTranslationX" : 0,
+			"GenicamScan3dTransformValueTranslationY" : 0,
+			"GenicamScan3dTransformValueTranslationZ" : 0,
+			"GroupDlpPowerLevelArray" : 
+			[
+				100,
+				100
+			],
+			"GroupScan3DExposureTimeArray" : 
+			[
+				20,
+				20
+			],
+			"GroupScan3DGainArray" : 
+			[
+				0,
+				0
+			],
+			"ImageComponentEnable" : 
+			[
+				1,
+				0,
+				0
+			],
+			"ImageComponentSelector" : 0,
+			"LargeGradNoiseRemoval" : 0,
+			"PhaseClusterOutlierRemoval" : 0,
+			"PhasePitchVForCalib" : 16,
+			"PointCloudEdgePreservation" : 1,
+			"PointCloudGapFilling" : 2,
+			"PointCloudNoiseRemoval" : 1,
+			"PointCloudOutlierRemoval" : 1,
+			"PointCloudSurfaceSmoothing" : 2,
+			"ProjectorFringeCodingMode" : 0,
+			"ProjectorLightColor" : 1,
+			"ProjectorPowerLevel" : 0,
+			"ProjectorSelectionMode" : 1,
+			"ProjectorSelector" : 0,
+			"RangeImagePixelFormat" : 36700345,
+			"Scan2DExpectedGrayValue" : 100,
+			"Scan2DExposureMode" : 0,
+			"Scan2DExposureTime" : 20,
+			"Scan2DFlashAcquisitionMode" : 1,
+			"Scan2DFlashExposureTime" : 20,
+			"Scan2DGain" : 0,
+			"Scan2DHDRExposureSequence" : "30ms",
+			"Scan2DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DSharpenFactor" : 0,
+			"Scan2DTextureRoleExpectedGrayValue" : 100,
+			"Scan2DTextureRoleExposureMode" : 0,
+			"Scan2DTextureRoleExposureTime" : 20,
+			"Scan2DTextureRoleGain" : 0,
+			"Scan2DTextureRoleHDRExposureSequence" : "30ms",
+			"Scan2DTextureRoleROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DTextureRoleToneMappingEnable" : false,
+			"Scan2DToneMappingEnable" : false,
+			"Scan3D10BitEnable" : false,
+			"Scan3DBinningEnable" : false,
+			"Scan3DExposureCount" : 2,
+			"Scan3DExposureTime" : 10,
+			"Scan3DExposureTime2" : 0.10000000000000001,
+			"Scan3DExposureTime3" : 10,
+			"Scan3DGain" : 0,
+			"Scan3DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"SpuriousPhaseRemoval" : 0,
+			"objectName" : "Metal welding",
+			"templateName" : "Metal welding"
+		},
+		{
+			"AcquisitionFrameCount" : 1,
+			"AcquisitionMode" : 0,
+			"AntiFlickerMode" : 0,
+			"DepthHoleFilling" : 0,
+			"DepthRange" : 
+			[
+				200,
+				1000
+			],
+			"DepthSmooth" : 0,
+			"DepthSurfaceNoiseRemoval" : 0,
+			"DeviceScanType" : 0,
+			"DeviceTemperatureSelector" : 0,
+			"DistortionCorrection" : 0,
+			"EdgeArtifactRemoval" : false,
+			"EnableDistortionCorrection" : false,
+			"EnableGapFilling" : false,
+			"FringeContrastThreshold" : 3,
+			"FringeMinThreshold" : 1,
+			"GapSize" : 0,
+			"GenicamScan3dCoordinateTransformEnable" : false,
+			"GenicamScan3dTransformValueRotationX" : 0,
+			"GenicamScan3dTransformValueRotationY" : 0,
+			"GenicamScan3dTransformValueRotationZ" : 0,
+			"GenicamScan3dTransformValueTranslationX" : 0,
+			"GenicamScan3dTransformValueTranslationY" : 0,
+			"GenicamScan3dTransformValueTranslationZ" : 0,
+			"GroupDlpPowerLevelArray" : 
+			[
+				100,
+				100
+			],
+			"GroupScan3DExposureTimeArray" : 
+			[
+				20,
+				20
+			],
+			"GroupScan3DGainArray" : 
+			[
+				0,
+				0
+			],
+			"ImageComponentEnable" : 
+			[
+				1,
+				0,
+				0
+			],
+			"ImageComponentSelector" : 0,
+			"LargeGradNoiseRemoval" : 0,
+			"PhaseClusterOutlierRemoval" : 0,
+			"PhasePitchVForCalib" : 16,
+			"PointCloudEdgePreservation" : 1,
+			"PointCloudGapFilling" : 2,
+			"PointCloudNoiseRemoval" : 1,
+			"PointCloudOutlierRemoval" : 1,
+			"PointCloudSurfaceSmoothing" : 2,
+			"ProjectorFringeCodingMode" : 1,
+			"ProjectorLightColor" : 1,
+			"ProjectorPowerLevel" : 0,
+			"ProjectorSelectionMode" : 1,
+			"ProjectorSelector" : 0,
+			"RangeImagePixelFormat" : 36700345,
+			"Scan2DExpectedGrayValue" : 150,
+			"Scan2DExposureMode" : 1,
+			"Scan2DExposureTime" : 30,
+			"Scan2DFlashAcquisitionMode" : 1,
+			"Scan2DFlashExposureTime" : 20,
+			"Scan2DGain" : 0,
+			"Scan2DHDRExposureSequence" : "30ms",
+			"Scan2DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DSharpenFactor" : 0,
+			"Scan2DTextureRoleExpectedGrayValue" : 150,
+			"Scan2DTextureRoleExposureMode" : 1,
+			"Scan2DTextureRoleExposureTime" : 30,
+			"Scan2DTextureRoleGain" : 0,
+			"Scan2DTextureRoleHDRExposureSequence" : "30ms",
+			"Scan2DTextureRoleROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"Scan2DTextureRoleToneMappingEnable" : false,
+			"Scan2DToneMappingEnable" : false,
+			"Scan3D10BitEnable" : false,
+			"Scan3DBinningEnable" : false,
+			"Scan3DExposureCount" : 1,
+			"Scan3DExposureTime" : 8,
+			"Scan3DExposureTime2" : 5,
+			"Scan3DExposureTime3" : 10,
+			"Scan3DGain" : 0,
+			"Scan3DROI" : 
+			{
+				"Height" : 0,
+				"Width" : 0,
+				"X" : 0,
+				"Y" : 0
+			},
+			"SpuriousPhaseRemoval" : 0,
+			"UnsavedProperties" : [],
+			"objectName" : "123",
+			"templateName" : "calib"
+		}
+	],
+	"current_idx" : 4,
+	"default_idx" : 1
+}
