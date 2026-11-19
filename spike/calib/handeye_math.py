@@ -4,11 +4,12 @@
 - 위치: API 상태와 move_linear 모두 플랜지 기준 (이전 프로젝트 설계 5번, 실물에서 다시 확인할 것).
 - 자세 계획: 플랜지 Z축 위, 보정판 깊이(D)에 있는 점을 회전 중심으로 돌린다. 이 점은 플랜지 좌표로
   고정이므로 카메라를 어떻게 달았든 화면의 같은 자리에 남는다 → 보정판이 계속 보인다.
-- 풀이: AX=XB (eye-in-hand), Park·Andreff 방식. OpenCV 5.0 파이썬 패키지에는 calibrateHandEye가 없다. 결과 X = 플랜지 좌표로 본 카메라 자세 (T_base_cam = T_base_flange · X).
+- 풀이: AX=XB (eye-in-hand), Park·Andreff 방식. OpenCV 5.0 파이썬 패키지에는 calibrateHandEye가 없다. 결과 X = 손 좌표로 본 카메라 자세 (T_base_cam = T_hand · X).
+- 카메라는 6축 하우징에 달려 6축과 같이 돌지 않는다(2026-11-17): 손 좌표 = wrist_T(플랜지, q6, sign).
 """
 import math
-from dataclasses import dataclass
-from typing import Dict, List, Sequence, Tuple
+from dataclasses import dataclass, replace
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -75,13 +76,13 @@ class View:
 
 
 def default_views() -> List[View]:
-    """원을 따라 도는 순서로 16개. 기울기 8–28°, 화면 회전 ±30°, 거리 0–80mm 가까이."""
-    ring = [View(d, 20.0, 20.0 if i % 2 == 0 else -20.0, 0.0 if i % 2 == 0 else 40.0)
-            for i, d in enumerate(range(0, 360, 45))]
-    wide = [View(22.5 + 90 * k, 28.0, -10.0 if k % 2 == 0 else 10.0, 20.0) for k in range(4)]
-    spins = [View(0.0, 0.0, 30.0, 60.0), View(0.0, 0.0, -30.0, 60.0),
-             View(90.0, 8.0, 0.0, 80.0), View(200.0, 15.0, 30.0, 30.0)]
-    return ring + wide + spins
+    """원을 따라 도는 순서로 16개. 기울기 8–28°, 거리 0–80mm 가까이.
+    화면 회전(spin)은 쓰지 않는다: 플랜지 Z축 회전은 6축만 돌리고, 카메라는 6축 하우징에 달려 있어 그대로다."""
+    ring = [View(d, 20.0, 0.0, 0.0 if i % 2 == 0 else 40.0) for i, d in enumerate(range(0, 360, 45))]
+    wide = [View(22.5 + 90 * k, 28.0, 0.0, 20.0) for k in range(4)]
+    extra = [View(90.0, 8.0, 0.0, 80.0), View(200.0, 15.0, 0.0, 30.0),
+             View(135.0, 12.0, 0.0, 60.0), View(315.0, 12.0, 0.0, 60.0)]
+    return ring + wide + extra
 
 
 def view_pose(start: np.ndarray, depth: float, view: View) -> np.ndarray:
@@ -122,15 +123,63 @@ def interpolate(a: np.ndarray, b: np.ndarray, depth: float, max_mm: float, max_d
     raise ValueError("나눠도 제한을 맞출 수 없습니다")
 
 
-def check_targets(targets: Sequence[np.ndarray], z_floor: float, max_reach: float) -> List[Tuple[int, str]]:
+def check_targets(targets: Sequence[np.ndarray], z_floor: float, max_reach: float,
+                  min_reach: float = 0.0) -> List[Tuple[int, str]]:
+    """min_reach: 베이스 축에 너무 가까우면 컨트롤러가 특이점으로 거부한다(11-17 실물, 151mm 거부)."""
     problems = []
     for i, T in enumerate(targets):
         x, y, z = T[:3, 3]
+        r = math.hypot(x, y)
         if z < z_floor:
             problems.append((i, f"플랜지 높이 {z:.0f}mm < 하한 {z_floor:.0f}mm"))
-        elif math.hypot(x, y) > max_reach:
-            problems.append((i, f"수평 거리 {math.hypot(x, y):.0f}mm > {max_reach:.0f}mm"))
+        elif r > max_reach:
+            problems.append((i, f"수평 거리 {r:.0f}mm > {max_reach:.0f}mm"))
+        elif r < min_reach:
+            problems.append((i, f"수평 거리 {r:.0f}mm < {min_reach:.0f}mm (베이스 가까이 특이점)"))
     return problems
+
+
+@dataclass
+class Planned:
+    wanted: View                 # 원래 계획한 자세
+    view: Optional[View]         # 범위에 맞춰 기울기를 줄인 자세 (못 맞추면 None)
+    T: Optional[np.ndarray]      # 플랜지 목표 자세
+    note: str = ""
+
+
+def plan_views(start: np.ndarray, depth: float, views: Sequence[View], z_floor: float, max_reach: float,
+               min_reach: float, min_tilt: float = 8.0, tilt_step: float = 2.0) -> List[Planned]:
+    """자세마다 범위(높이 하한, 수평 거리 min~max)를 벗어나면 기울기를 tilt_step씩 줄여 맞춘다.
+    11-17 실물: 이 높이에서 수평 반경 약 200–470mm 밖은 컨트롤러가 특이점으로 거부했다."""
+    out = []
+    for view in views:
+        tilt, last = view.tilt, None
+        while True:
+            v = replace(view, tilt=tilt)
+            T = view_pose(start, depth, v)
+            problems = check_targets([T], z_floor, max_reach, min_reach)
+            if not problems:
+                note = "" if tilt == view.tilt else f"기울기 {view.tilt:g}→{tilt:g}°"
+                out.append(Planned(view, v, T, note))
+                break
+            last = problems[0][1]
+            if tilt <= min_tilt or tilt <= 0:
+                out.append(Planned(view, None, None, last))
+                break
+            tilt = max(min_tilt, tilt - tilt_step)
+    return out
+
+
+def route(a: np.ndarray, b: np.ndarray, via: np.ndarray, depth: float, ok: Callable[[np.ndarray], bool],
+          max_mm: float, max_deg: float) -> Optional[List[np.ndarray]]:
+    """a→b 중간 자세가 모두 ok면 바로, 아니면 via를 거쳐서. 둘 다 안 되면 None."""
+    direct = interpolate(a, b, depth, max_mm, max_deg)
+    if all(ok(s) for s in direct):
+        return direct
+    detour = interpolate(a, via, depth, max_mm, max_deg) + interpolate(via, b, depth, max_mm, max_deg)
+    if all(ok(s) for s in detour):
+        return detour
+    return None
 
 
 def _to_so3(M: np.ndarray) -> np.ndarray:
@@ -212,3 +261,43 @@ def solve(samples: Sequence[Tuple[np.ndarray, np.ndarray]]) -> Dict:
     if not methods:
         raise ValueError("모든 방법이 실패했습니다")
     return {"methods": methods, "best": min(methods, key=lambda k: methods[k]["spread_mm"])}
+
+
+# ---------------- 카메라가 6축 하우징에 달린 경우 ----------------
+
+def rotz_T(deg: float) -> np.ndarray:
+    T = np.eye(4)
+    T[:3, :3] = _rz(math.radians(deg))
+    return T
+
+
+def wrist_T(T_flange: np.ndarray, q6_deg: float, sign: int) -> np.ndarray:
+    """6축 하우징(카메라 브래킷)에 고정된 좌표. 6축 회전축이 플랜지 Z축이므로 6축 각도만큼 되돌린다.
+    sign: 플랜지를 자기 Z축으로 +θ 돌릴 때 6축 각도가 +θ면 1, −θ면 −1."""
+    return T_flange @ rotz_T(-sign * q6_deg)
+
+
+MOUNTS = {"flange": None, "wrist+": 1, "wrist-": -1}
+
+
+def hand_samples(records, mount: str):
+    """records: (T_base_flange, q6_deg, T_cam_board) → solve()에 넣을 (T_base_hand, T_cam_board)."""
+    sign = MOUNTS[mount]
+    return [(T_bf if sign is None else wrist_T(T_bf, q6, sign), T_cb) for T_bf, q6, T_cb in records]
+
+
+def solve_mount(records, mounts: Sequence[str] = tuple(MOUNTS)) -> Dict:
+    """장착 방식마다 풀고 흩어짐이 가장 작은 것을 고른다. 실패한 방식은 results에서 빠진다."""
+    results = {}
+    for mount in mounts:
+        try:
+            results[mount] = solve(hand_samples(records, mount))
+        except ValueError:
+            pass
+    if not results:
+        raise ValueError("모든 장착 방식에서 풀지 못했습니다")
+
+    def spread_of(m):
+        r = results[m]
+        return r["methods"][r["best"]]["spread_mm"]
+    return {"mount": min(results, key=spread_of), "results": results}
