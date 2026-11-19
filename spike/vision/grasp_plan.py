@@ -1,0 +1,258 @@
+"""잡을 자리 계산(1단계: 한 층으로 눕힌 물건). 카메라·로봇 없이 시험 가능(test_grasp_plan.py).
+
+평행 2손가락 그리퍼 가정. 설계: HCR-3A_정리.md 8절 "잡을 자리 계산 설계".
+1. 바닥 모양: 마스크 화소 광선 ∩ (작업대 + 종류별 반지름) 평면 → 위에서 본 모양(베이스 mm). 뎁스 없어도 됨
+2. 후보(A, 계산): 긴 방향에 직각으로 닫기 + 각도 ±15·30°, 긴 방향 위치 ±10·20mm
+3. 걸림 확인: 두 손가락 발자국(두께 × 너비)에 손가락 끝보다 높은 점이 있으면 걸림.
+   걸린 점이 모두 다른 검출 물건이고 그 물건 바깥쪽이 비어 있으면 "wedge"(밀어 넣기, 굴러 비킴), 아니면 거절
+4. 점수: clear > wedge, 그다음 주변 여유, 중심 가까움, 직각에 가까움, 신뢰도
+"""
+import math
+from collections import Counter
+from dataclasses import dataclass, field, replace
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+
+@dataclass
+class GripperSpec:
+    max_open: float = 80.0       # 최대 벌림(mm)
+    finger_thick: float = 6.0    # 손가락 끝 두께(닫히는 방향)
+    finger_width: float = 15.0   # 손가락 너비(물건 긴 방향)
+    finger_len: float = 45.0     # 손가락 길이
+    margin: float = 5.0          # 물건 양쪽 여유(벌릴 때)
+
+
+@dataclass
+class Shape:
+    radius: float                # 눕힌 단면 반지름(mm) → 잡는 높이 = 작업대 + 반지름
+    grasp_frac: float            # 긴 방향 잡는 곳(좁은 끝에서의 비율)
+    narrow_end_bottom: bool = False   # 종이컵: 좁은 쪽이 바닥, 그쪽에서 grasp_frac
+
+
+SHAPES: Dict[str, Shape] = {
+    "can": Shape(26.5, 0.5),                       # 250ml 캔 지름 약 53mm(실측해 바꿀 것)
+    "paper_cup": Shape(31.0, 0.35, True),          # 입구는 약해서 바닥 쪽
+    "plastic_bottle": Shape(32.5, 0.4),
+}
+ANGLES = (0.0, -15.0, 15.0, -30.0, 30.0)
+OFFSETS = (0.0, -10.0, 10.0, -20.0, 20.0)
+MIN_MASK = 2000          # 이보다 작은 마스크(화소)는 건너뜀
+EDGE = 5                 # 화면 가장자리에 닿으면 일부만 보여 중심을 모름
+TIP_BELOW = 5.0          # 손가락 끝 = 잡는 높이 − 5mm (작업대 + 3mm 아래로는 안 감)
+OBST_TOL = 2.0           # 손가락 끝보다 이만큼 넘게 높은 점이 걸림(뎁스 잡음)
+LOCAL_R = 150.0          # 걸림 확인할 점: 물건 중심에서 이 반경 안(mm). 손가락·밀어 낼 자리는 이 안에 있음
+PUSH_ROOM_Z = 5.0        # 밀어 낼 물건 바깥쪽: 작업대보다 이만큼 높은 점이 있으면 막힘
+
+
+@dataclass
+class Detection:
+    cls: str
+    conf: float
+    mask: np.ndarray             # bool (H, W)
+
+
+@dataclass
+class Grasp:
+    det: int
+    cls: str
+    center: np.ndarray           # 잡을 점(두 손가락 가운데) 베이스 xyz
+    yaw: float                   # 손가락이 닫히는 방향, 베이스 XY 각도(도), [0, 180)
+    open_w: float                # 벌릴 폭
+    axis_off: float = 0.0        # 기본 위치에서 긴 방향으로 옮긴 거리
+    ang_off: float = 0.0         # 직각에서 돌린 각도
+    state: str = ""              # "clear" | "wedge"
+    clearance: float = 0.0       # 손가락 바깥쪽으로 더 비어 있는 거리(mm, 최대 10)
+    score: float = 0.0
+    conf: float = 0.0
+    source: str = "A"
+    reason: str = ""
+
+
+def table_z_at(table, x, y) -> float:
+    n, d = table
+    return float(-(d + n[0] * x + n[1] * y) / n[2])
+
+
+def footprint_xy(mask: np.ndarray, K: np.ndarray, T_cam: np.ndarray, z: float) -> np.ndarray:
+    """마스크 화소 광선이 높이 z 평면과 만나는 점들 (N, 2)."""
+    v, u = np.nonzero(mask)
+    rays = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(u.shape)], -1) @ T_cam[:3, :3].T
+    o = T_cam[:3, 3]
+    s = (z - o[2]) / rays[:, 2]
+    return (o[None, :2] + s[:, None] * rays[:, :2])
+
+
+def _axes(xy: np.ndarray):
+    c = xy.mean(axis=0)
+    _, _, vt = np.linalg.svd(xy - c, full_matrices=False)
+    a = vt[0] if vt[0][0] >= 0 else -vt[0]
+    return a, np.array([-a[1], a[0]])
+
+
+def _extent(vals: np.ndarray):
+    return float(np.percentile(vals, 1)), float(np.percentile(vals, 99))
+
+
+def width_at(xy: np.ndarray, center: np.ndarray, closing: np.ndarray, along: np.ndarray, band: float) -> float:
+    """center를 지나는 닫는 선 근처(긴 방향 ±band/2) 점들의 닫는 방향 폭."""
+    rel = xy - center
+    sel = np.abs(rel @ along) <= band / 2
+    if np.count_nonzero(sel) < 10:
+        return float("nan")
+    lo, hi = _extent(rel[sel] @ closing)
+    return hi - lo
+
+
+def analytic_candidates(det: int, cls: str, xy: np.ndarray, table_z: float, spec: GripperSpec,
+                        conf: float = 1.0) -> List[Grasp]:
+    shape = SHAPES[cls]
+    a, b = _axes(xy)
+    pa, pb = xy @ a, xy @ b
+    (a0, a1), (b0, b1) = _extent(pa), _extent(pb)
+    length = a1 - a0
+    if shape.narrow_end_bottom:            # 좁은 끝 = 바닥: 양 끝 15% 지점 폭 비교
+        mid_b = (b0 + b1) / 2
+        w_lo = width_at(xy, a * (a0 + 0.15 * length) + b * mid_b, b, a, 10.0)
+        w_hi = width_at(xy, a * (a0 + 0.85 * length) + b * mid_b, b, a, 10.0)
+        s = a0 + shape.grasp_frac * length if w_lo <= w_hi else a1 - shape.grasp_frac * length
+    else:
+        s = a0 + shape.grasp_frac * length
+    z = table_z + shape.radius
+    out = []
+    for off in OFFSETS:
+        p_axis = s + off
+        if not (a0 + spec.finger_width / 2 <= p_axis <= a1 - spec.finger_width / 2):
+            continue
+        cross = (b0 + b1) / 2
+        for ang in ANGLES:
+            t = math.radians(ang)
+            closing = b * math.cos(t) + a * math.sin(t)
+            along = np.array([closing[1], -closing[0]])
+            ctr = a * p_axis + b * cross
+            w = width_at(xy, ctr, closing, along, spec.finger_width)
+            if not np.isfinite(w):
+                continue
+            rel = xy - ctr                 # 닫는 선 위 물건 가운데로 중심을 맞춤
+            sel = np.abs(rel @ along) <= spec.finger_width / 2
+            lo, hi = _extent(rel[sel] @ closing)
+            ctr = ctr + closing * (lo + hi) / 2
+            yaw = math.degrees(math.atan2(closing[1], closing[0])) % 180.0
+            out.append(Grasp(det, cls, np.array([ctr[0], ctr[1], z]), yaw, w + 2 * spec.margin,
+                             axis_off=off, ang_off=ang, conf=conf))
+    return out
+
+
+def _box_select(pts_xy: np.ndarray, center: np.ndarray, u: np.ndarray, half_u: float, half_v: float) -> np.ndarray:
+    v = np.array([-u[1], u[0]])
+    rel = pts_xy - center
+    return (np.abs(rel @ u) <= half_u) & (np.abs(rel @ v) <= half_v)
+
+
+def check(g: Grasp, pts: np.ndarray, owner: np.ndarray, footprints: Dict[int, np.ndarray],
+          spec: GripperSpec, table_z: float) -> Grasp:
+    """pts (N,3) 뎁스 점, owner (N,) 검출 번호 또는 -1. 등급을 매긴 복사본(state 비면 reason에 이유)."""
+    if g.open_w > spec.max_open:
+        return replace(g, reason=f"벌림 폭 초과({g.open_w:.0f} > {spec.max_open:.0f}mm)")
+    t = math.radians(g.yaw)
+    c = np.array([math.cos(t), math.sin(t)])
+    tip_z = max(table_z + 3.0, g.center[2] - TIP_BELOW)
+    high = pts[:, 2] > tip_z + OBST_TOL
+    sides = []
+    for side in (1.0, -1.0):
+        s = c * side
+        fc = g.center[:2] + s * (g.open_w / 2 + spec.finger_thick / 2)
+        hit = high & (owner != g.det) & _box_select(pts[:, :2], fc, s, spec.finger_thick / 2, spec.finger_width / 2)
+        sides.append((s, fc, hit))
+    clearance, wedges = 10.0, 0
+    for k, (s, fc, hit) in enumerate(sides):
+        if not np.any(hit):
+            for extra in (2.0, 4.0, 6.0, 8.0, 10.0):   # 바깥으로 얼마나 더 비었나
+                fc2 = fc + s * extra / 2
+                if np.any(high & (owner != g.det) & _box_select(
+                        pts[:, :2], fc2, s, spec.finger_thick / 2 + extra / 2, spec.finger_width / 2)):
+                    clearance = min(clearance, extra - 2.0)
+                    break
+            continue
+        others = set(owner[hit].tolist())
+        if -1 in others:
+            return replace(g, reason="손가락 자리에 벽/모르는 물체")
+        neighbours_move = True                 # 밀어 낼 물건들 바깥쪽이 비었나
+        for j in others:
+            far = float(np.max((footprints[j] - g.center[:2]) @ s))
+            room_c = g.center[:2] + s * (far + (spec.finger_thick + spec.margin) / 2)
+            if np.any((pts[:, 2] > table_z + PUSH_ROOM_Z) & (owner != j) & _box_select(
+                    pts[:, :2], room_c, s, (spec.finger_thick + spec.margin) / 2, spec.finger_width / 2)):
+                neighbours_move = False
+        target_moves = not np.any(sides[1 - k][2])   # 반대쪽이 비면 잡을 물건이 그쪽으로 비킴
+        if not (neighbours_move or target_moves):
+            return replace(g, reason="옆 물건도 잡을 물건도 비킬 자리 없음")
+        wedges += 1
+        clearance = 0.0
+    state = "clear" if wedges == 0 else "wedge"
+    score = 2.0 - 0.6 * wedges + clearance / 20.0 - abs(g.axis_off) / 40.0 \
+        - abs(g.ang_off) / 60.0 + 0.2 * g.conf
+    return replace(g, state=state, clearance=clearance, score=score)
+
+
+def _touches_edge(mask: np.ndarray) -> bool:
+    return bool(mask[:EDGE].any() or mask[-EDGE:].any() or mask[:, :EDGE].any() or mask[:, -EDGE:].any())
+
+
+def plan(dets: Sequence[Detection], depth: np.ndarray, K: np.ndarray, T_cam: np.ndarray, table,
+         spec: GripperSpec, candidates=None) -> Tuple[List[Grasp], List[Tuple[int, str]]]:
+    """검출마다 가장 좋은 잡기 하나, 점수 높은 순. candidates(det, cls, xy, table_z, spec, conf) 바꿔 끼우기 가능."""
+    import find_objects as fo
+    gen = candidates or analytic_candidates
+    P = fo.depth_to_base(depth, K, T_cam)
+    owner_img = np.full(depth.shape, -1, np.int32)
+    for i, d in enumerate(dets):
+        owner_img[d.mask & (owner_img < 0)] = i
+    P, sub_owner = P[::2, ::2], owner_img[::2, ::2]     # 2칸마다 1점: 손가락 자리 하나에 약 250점, 판단엔 충분
+    valid = np.isfinite(P[..., 2])
+    pts, owner = P[valid], sub_owner[valid]
+
+    footprints, centers_z, rejected, grasps = {}, {}, [], []
+    for i, d in enumerate(dets):
+        if d.cls not in SHAPES:
+            continue
+        v, u = np.nonzero(d.mask)
+        if len(u) == 0:
+            continue
+        tz = table_z_at(table, *footprint_xy(d.mask, K, T_cam, 0.0).mean(axis=0))
+        footprints[i] = footprint_xy(d.mask, K, T_cam, tz + SHAPES[d.cls].radius)
+        centers_z[i] = tz
+    for i, d in enumerate(dets):
+        if i not in footprints:
+            rejected.append((i, f"모르는 종류 {d.cls}"))
+            continue
+        if d.mask.sum() < MIN_MASK:
+            rejected.append((i, f"마스크가 작음({int(d.mask.sum())}화소)"))
+            continue
+        if _touches_edge(d.mask):
+            rejected.append((i, "화면 가장자리에 걸림"))
+            continue
+        # 걸림 확인에는 작업대보다 높은 점만, 물건 주변(LOCAL_R)만 필요하다(11-19: 전체 점이면 6개에 37초)
+        near = (pts[:, 2] > centers_z[i] + 3.0) & (
+            np.linalg.norm(pts[:, :2] - footprints[i].mean(axis=0), axis=1) < LOCAL_R)
+        graded = [check(g, pts[near], owner[near], footprints, spec, centers_z[i])
+                  for g in gen(i, d.cls, footprints[i], centers_z[i], spec, d.conf)]
+        ok = [g for g in graded if g.state]
+        if ok:
+            grasps.append(max(ok, key=lambda g: g.score))
+        else:
+            why = Counter(g.reason for g in graded).most_common(1)
+            rejected.append((i, why[0][0] if why else "후보 없음"))
+    grasps.sort(key=lambda g: -g.score)
+    return grasps, rejected
+
+
+def yaw_to_rz(yaw: float, home_rz: float) -> float:
+    """손가락 닫는 방향(플랜지 x축과 같다고 가정) → 플랜지 rz. 180° 대칭이므로 홈 rz에서 ±90° 안을 고름."""
+    rz = yaw
+    while rz - home_rz > 90.0:
+        rz -= 180.0
+    while rz - home_rz < -90.0:
+        rz += 180.0
+    return rz
