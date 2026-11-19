@@ -5,3 +5,8 @@ spike/camera/output/
 spike/robot/logs/
 spike/calib/output/
 teach/logs/
+spike/vision/output/
+spike/vision/weights/
+spike/vision/data/
+spike/vision/runs/
+spike/point/output/
