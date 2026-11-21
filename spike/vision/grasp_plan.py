@@ -17,7 +17,7 @@ import numpy as np
 
 @dataclass
 class GripperSpec:
-    max_open: float = 80.0       # 최대 벌림(mm)
+    max_open: float = 100.0      # 최대 벌림(mm). 실측 캔 지름 65 + 양쪽 여유 → 80은 빠듯해서 100으로 가정(11-20)
     finger_thick: float = 6.0    # 손가락 끝 두께(닫히는 방향)
     finger_width: float = 15.0   # 손가락 너비(물건 긴 방향)
     finger_len: float = 45.0     # 손가락 길이
@@ -32,8 +32,8 @@ class Shape:
 
 
 SHAPES: Dict[str, Shape] = {
-    "can": Shape(26.5, 0.5),                       # 250ml 캔 지름 약 53mm(실측해 바꿀 것)
-    "paper_cup": Shape(31.0, 0.35, True),          # 입구는 약해서 바닥 쪽
+    "can": Shape(32.5, 0.5),                       # 실측(11-20): 지름 65, 길이 120mm
+    "paper_cup": Shape(29.5, 0.35, True),          # 실측: 윗지름 73, 아랫지름 50, 높이 76 → 잡는 곳 지름 약 58. 입구는 약해서 바닥 쪽
     "plastic_bottle": Shape(32.5, 0.4),
 }
 ANGLES = (0.0, -15.0, 15.0, -30.0, 30.0)

@@ -18,7 +18,8 @@ import test_find_objects as tf  # noqa: E402
 K, T_CAM, TABLE_Z = tf.K, tf.T_CAM, tf.TABLE_Z
 TABLE = (np.array([0.0, 0.0, 1.0]), -TABLE_Z)          # n·p + d = 0
 C = tf.ground(640, 600)                                  # 화면 가운데보다 조금 아래(로봇 쪽)
-CAN = dict(lx=130.0, ly=53.0, h=26.5)     # 윗면 = 잡는 높이: 상자 모서리가 원근으로 바깥에 투영되지 않게(원통 테두리는 중간 높이)
+R = gp.SHAPES["can"].radius               # 실측 캔 지름 65 → 32.5
+CAN = dict(lx=120.0, ly=2 * R, h=R)       # 윗면 = 잡는 높이: 상자 모서리가 원근으로 바깥에 투영되지 않게(원통 테두리는 중간 높이)
 
 
 def render_ids(boxes):
@@ -58,13 +59,13 @@ class SingleTests(unittest.TestCase):
         self.assertEqual(len(grasps), 1, rejected)
         g = grasps[0]
         np.testing.assert_allclose(g.center[:2], C[:2], atol=2.0)
-        self.assertAlmostEqual(g.center[2], TABLE_Z + 26.5, delta=0.5)
+        self.assertAlmostEqual(g.center[2], TABLE_Z + R, delta=0.5)
         self.assertLess(abs(g.yaw - 90.0), 3.0)                    # 캔이 x로 길다 → y 방향으로 닫음
         self.assertEqual(g.state, "clear")
-        self.assertLess(abs(g.open_w - (53 + 2 * 5)), 4.0)
+        self.assertLess(abs(g.open_w - (2 * R + 2 * 5)), 4.0)
 
     def test_too_wide_rejected(self):
-        grasps, rejected = run([can_at(ly=90.0, h=53.0)], ["can"])
+        grasps, rejected = run([can_at(ly=110.0, h=55.0)], ["can"])
         self.assertEqual(grasps, [])
         self.assertTrue(any("벌림" in r for _, r in rejected), rejected)
 
@@ -78,7 +79,7 @@ class TouchingTests(unittest.TestCase):
     def test_row_of_three(self):
         """나란히 붙은 캔 3개: 직각으로 닫으면 손가락이 옆 캔 위 → 모두 밀어 넣기.
         바깥 캔은 한쪽만 밀고(자기가 빈 바깥쪽으로 비킴), 가운데는 양쪽 다 밀어야 하므로 맨 뒤."""
-        boxes = [can_at(dy=-53.0), can_at(), can_at(dy=53.0)]
+        boxes = [can_at(dy=-2 * R), can_at(), can_at(dy=2 * R)]
         grasps, rejected = run(boxes, ["can"] * 3)
         self.assertEqual(sorted(g.det for g in grasps[:2]), [0, 2], (grasps, rejected))
         self.assertTrue(all(g.state == "wedge" for g in grasps))
@@ -87,14 +88,15 @@ class TouchingTests(unittest.TestCase):
             self.assertLess(grasps[2].score, grasps[1].score)
 
     def test_clear_beats_wedge(self):
-        boxes = [can_at(dy=-53.0), can_at(), can_at(dy=95.0)]   # 0·1 붙음, 2는 42mm 떨어짐(손가락 자리 비어 있음)
+        s = -40.0                                                 # 셋 다 화면 안에 들어오게 로봇 반대쪽으로
+        boxes = [can_at(dy=s - 2 * R), can_at(dy=s), can_at(dy=s + 2 * R + 42.0)]   # 0·1 붙음, 2는 42mm 떨어짐
         grasps, _ = run(boxes, ["can"] * 3)
         self.assertEqual(grasps[0].det, 2)
         self.assertEqual(grasps[0].state, "clear")
 
     def test_wall_side_never_wedge(self):
         """한쪽이 검출 안 된 높은 물체(통 벽)에 붙으면 그쪽 손가락은 밀어 넣을 수 없다."""
-        wall = (C[0], C[1] + 26.5 + 10.0, 300.0, 20.0, 80.0)              # 캔 +y쪽에 바로 붙은 벽
+        wall = (C[0], C[1] + R + 10.0, 300.0, 20.0, 80.0)              # 캔 +y쪽에 바로 붙은 벽
         grasps, rejected = run([can_at(), wall], ["can", None])
         self.assertEqual(grasps, [])
         self.assertTrue(any("벽" in r or "모르는" in r for _, r in rejected), rejected)
@@ -123,11 +125,11 @@ class GRConvAngleTests(unittest.TestCase):
         import grconv
         for yaw in (0.0, 30.0, 90.0, 150.0):
             t = np.radians(yaw)
-            p0 = np.array([C[0], C[1], TABLE_Z + 26.5])
+            p0 = np.array([C[0], C[1], TABLE_Z + R])
             p1 = p0 + 20.0 * np.array([np.cos(t), np.sin(t), 0.0])
             (u0, v0), (u1, v1) = gv.project(p0, K, T_CAM), gv.project(p1, K, T_CAM)
             theta = np.arctan2(-(v1 - v0), u1 - u0)
-            got = grconv.image_angle_to_yaw(u0, v0, theta, K, T_CAM, TABLE_Z + 26.5)
+            got = grconv.image_angle_to_yaw(u0, v0, theta, K, T_CAM, TABLE_Z + R)
             self.assertLess(abs((got - yaw + 90) % 180 - 90), 0.5, (yaw, got))
 
 
