@@ -1,0 +1,816 @@
+<title>가상 분류 작업대</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+<style>
+/* 배치: 왼쪽 큰 3D 작업대, 오른쪽 카메라 화면·사진·숫자, 아래 조작판·기록. 휴대폰은 한 줄 */
+:root {
+  --bg: #eceff2; --panel: #ffffff; --ink: #18212b; --muted: #5a6774; --line: #d3d9df; --soft: #f4f6f8;
+  --accent: #df5f0e; --accent-ink: #ffffff; --ok: #1d8a4b; --warn: #b86e00; --bad: #c2352c;
+  --can: #e0a800; --cup: #2f9e4f; --bottle: #1d84d6; --scene: #dde2e7;
+  --sans: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1418; --panel: #172028; --ink: #e3e8ed; --muted: #95a2ae; --line: #2a3540; --soft: #1d2731;
+  --accent: #ff7b2c; --accent-ink: #1a0d04; --ok: #3fbf74; --warn: #e3a23b; --bad: #f0675d;
+  --can: #f2c230; --cup: #4cc46d; --bottle: #4aa6f0; --scene: #1b232b; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #0f1418; --panel: #172028; --ink: #e3e8ed; --muted: #95a2ae; --line: #2a3540; --soft: #1d2731;
+  --accent: #ff7b2c; --accent-ink: #1a0d04; --ok: #3fbf74; --warn: #e3a23b; --bad: #f0675d;
+  --can: #f2c230; --cup: #4cc46d; --bottle: #4aa6f0; --scene: #1b232b; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 14px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 14px 28px; }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 12px; }
+.top h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
+.top p { margin: 0; color: var(--muted); flex: 1 1 360px; min-width: 0; }
+.pill { font: 500 12px var(--mono); padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); white-space: nowrap; }
+.pill[data-s="run"] { border-color: var(--accent); color: var(--accent); }
+.pill[data-s="stop"] { border-color: var(--bad); color: var(--bad); }
+.pill[data-s="done"] { border-color: var(--ok); color: var(--ok); }
+.grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); grid-template-areas: "stage side" "ctl log"; }
+@media (max-width: 1000px) { .grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "stage" "side" "ctl" "log"; } }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.stage { grid-area: stage; display: flex; flex-direction: column; overflow: hidden; }
+.side { grid-area: side; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ctl { grid-area: ctl; padding: 14px; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); align-content: start; }
+.log { grid-area: log; padding: 12px 14px; display: flex; flex-direction: column; min-height: 260px; }
+#view { position: relative; width: 100%; aspect-ratio: 16 / 10; max-height: 70vh; background: var(--scene); }
+#view canvas { display: block; width: 100%; height: 100%; }
+.hud { position: absolute; left: 10px; top: 10px; font: 12px/1.45 var(--mono); background: color-mix(in srgb, var(--panel) 86%, transparent); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; pointer-events: none; font-variant-numeric: tabular-nums; }
+.hud b { font-weight: 500; color: var(--accent); }
+.legend { position: absolute; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; background: color-mix(in srgb, var(--panel) 86%, transparent); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; pointer-events: none; max-width: calc(100% - 20px); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.steps { display: flex; flex-wrap: wrap; gap: 4px; padding: 9px 10px; border-top: 1px solid var(--line); min-height: 44px; align-items: center; }
+.steps .chip { font-size: 12px; padding: 2px 8px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); background: var(--soft); }
+.steps .chip.done { opacity: 0.55; }
+.steps .chip.now { border-color: var(--accent); color: var(--accent-ink); background: var(--accent); }
+.steps .chip.skip { text-decoration: line-through; opacity: 0.5; }
+.steps .lead { font-size: 12px; color: var(--muted); margin-right: 4px; }
+.cam { padding: 10px; }
+.cam h3, .ctl h3, .log h3, .sum h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 7px; }
+.camwrap { position: relative; width: 100%; aspect-ratio: 1280 / 1024; background: #000; border-radius: 4px; overflow: hidden; }
+.camwrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.shots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.shot figcaption { font-size: 12px; color: var(--muted); margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shot figure { margin: 0; min-width: 0; }
+.shot canvas { width: 100%; aspect-ratio: 1280 / 1024; background: var(--soft); border-radius: 4px; display: block; }
+.sum { padding: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.tile { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--soft); min-width: 0; }
+.tile .n { font: 500 20px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+.tile .k { font-size: 11.5px; color: var(--muted); }
+.tile.ok .n { color: var(--ok); } .tile.bad .n { color: var(--bad); } .tile.warn .n { color: var(--warn); }
+.verd { margin-top: 8px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.verd b { color: var(--ink); font-weight: 600; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 8px; align-content: start; }
+legend { padding: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 4px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.row label { flex: 1 1 auto; min-width: 0; }
+.nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.nums label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+input[type=number], select { font: 13px var(--mono); padding: 5px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--soft); color: var(--ink); width: 100%; min-width: 0; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
+.rng { display: grid; grid-template-columns: minmax(0, 1fr) 3.4em; gap: 2px 8px; align-items: center; font-size: 13px; }
+.rng output { font: 12px var(--mono); text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rng input { grid-column: 1 / -1; }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: 600 13px var(--sans); padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--soft); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.danger { border-color: var(--bad); color: var(--bad); }
+button:disabled { opacity: 0.45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 5px 10px; font: 500 12px var(--mono); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.note { font-size: 12.5px; color: var(--muted); margin: 0; }
+.assume { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); display: grid; gap: 3px; }
+.assume b { color: var(--ink); font-weight: 600; }
+.warnline { font-size: 12.5px; color: var(--warn); margin: 0; }
+#log { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1 1 auto; max-height: 420px; font-size: 12.5px; display: flex; flex-direction: column; }
+#log li { display: grid; grid-template-columns: 4.2em minmax(0, 1fr); gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+#log li time { font: 11.5px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 1px; }
+#log li span { overflow-wrap: anywhere; }
+#log li.ok span { color: var(--ok); } #log li.bad span { color: var(--bad); } #log li.warn span { color: var(--warn); }
+#log li.head span { font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header class="top">
+  <h1>가상 분류 작업대</h1>
+  <p>HCR-3A가 섞어 담은 캔·종이컵·페트병을 종류별 통으로 옮기는 과정을 가상 로봇·카메라·그리퍼로 돌려 봅니다. 경로·확인 자세는 실제 코드(pick_place.py)와 같은 계산입니다.</p>
+  <span class="pill" id="status" data-s="idle">대기</span>
+</header>
+
+<main class="grid">
+  <section class="box stage" aria-label="3D 작업대">
+    <div id="view">
+      <div class="hud" id="hud">플랜지 —</div>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--can)"></i>캔</span>
+        <span><i class="dot" style="background:var(--cup)"></i>종이컵</span>
+        <span><i class="dot" style="background:var(--bottle)"></i>페트병</span>
+        <span><i class="dot" style="background:var(--accent)"></i>로봇이 갈 수 있는 범위(반경 200–440)</span>
+      </div>
+    </div>
+    <div class="steps" id="steps"><span class="lead">사이클 단계</span><span class="note">한 사이클이나 자동 반복을 누르면 단계가 여기에 나옵니다.</span></div>
+  </section>
+
+  <aside class="side">
+    <div class="box cam">
+      <h3>카메라 화면 (지금 위치에서, 1280 × 1024)</h3>
+      <div class="camwrap"><canvas id="camgl" width="640" height="512"></canvas><canvas id="camov" width="640" height="512"></canvas></div>
+      <div class="shots">
+        <figure class="shot"><figcaption id="cap-home">홈 사진: 인식·잡을 자리</figcaption><canvas id="shot-home" width="640" height="512"></canvas></figure>
+        <figure class="shot"><figcaption id="cap-check">확인 사진: 아직 없음</figcaption><canvas id="shot-check" width="640" height="512"></canvas></figure>
+      </div>
+    </div>
+    <div class="box sum">
+      <h3>결과 (실제 상태 기준)</h3>
+      <div class="tiles">
+        <div class="tile ok"><div class="n" id="t-ok">0</div><div class="k">맞는 통</div></div>
+        <div class="tile bad"><div class="n" id="t-wrong">0</div><div class="k">잘못된 통</div></div>
+        <div class="tile bad"><div class="n" id="t-floor">0</div><div class="k">통 밖에 떨어짐</div></div>
+        <div class="tile"><div class="n" id="t-left">0</div><div class="k">집는 통에 남음</div></div>
+        <div class="tile warn"><div class="n" id="t-fail">0</div><div class="k">못 잡음</div></div>
+        <div class="tile"><div class="n" id="t-cyc">0</div><div class="k">사이클</div></div>
+        <div class="tile"><div class="n" id="t-time">0:00</div><div class="k">가상 시간</div></div>
+        <div class="tile"><div class="n" id="t-avg">—</div><div class="k">사이클 평균(초)</div></div>
+      </div>
+      <p class="verd" id="verd">확인 판정: 아직 없음</p>
+    </div>
+  </aside>
+
+  <section class="box ctl" aria-label="조작판">
+    <fieldset>
+      <legend>장면</legend>
+      <div class="nums">
+        <label for="n-can">캔<input type="number" id="n-can" min="0" max="4" value="1"></label>
+        <label for="n-cup">종이컵<input type="number" id="n-cup" min="0" max="4" value="1"></label>
+        <label for="n-bottle">페트병<input type="number" id="n-bottle" min="0" max="3" value="1"></label>
+      </div>
+      <label for="binsize" class="note">집는 통 안쪽 크기</label>
+      <select id="binsize">
+        <option value="200x240" selected>200 × 240 (지금 출력 파일)</option>
+        <option value="200x300">200 × 300 (두 조각 출력 등)</option>
+        <option value="240x300">240 × 300</option>
+      </select>
+      <div class="rng"><label for="standing">서 있는 물건 비율</label><output id="o-standing">0%</output><input type="range" id="standing" min="0" max="60" step="10" value="0"></div>
+      <div class="row"><label for="seed" class="note">장면 번호(같은 번호 = 같은 장면)</label><input type="number" id="seed" value="1" style="width:6.5em"></div>
+      <div class="btns"><button id="b-new">새 장면</button><button id="b-rand">무작위 번호</button></div>
+      <p class="warnline" id="placewarn" hidden></p>
+    </fieldset>
+
+    <fieldset>
+      <legend>실행</legend>
+      <div class="btns">
+        <button id="b-shot">홈에서 찍기</button>
+        <button id="b-cycle" class="primary">한 사이클</button>
+        <button id="b-auto" class="primary">자동 반복</button>
+      </div>
+      <div class="btns">
+        <button id="b-stop" class="danger">정지</button>
+        <button id="b-home">홈으로</button>
+      </div>
+      <div class="row"><span class="note">빠르기</span>
+        <div class="seg" role="group" aria-label="빠르기">
+          <button data-speed="1" aria-pressed="false">×1</button><button data-speed="4" aria-pressed="true">×4</button><button data-speed="16" aria-pressed="false">×16</button>
+        </div>
+      </div>
+      <div class="row"><input type="radio" name="mode" id="m-real" value="real" checked><label for="m-real">가상 그리퍼로 실제로 잡기</label></div>
+      <div class="row"><input type="radio" name="mode" id="m-air" value="air"><label for="m-air">공중 연습 +100mm (지금 실물과 같음: 물건 안 움직임)</label></div>
+      <div class="row"><input type="checkbox" id="c-check" checked><label for="c-check">놓은 뒤 확인 자세에서 한 장</label></div>
+      <div class="row"><input type="checkbox" id="c-tilt" checked><label for="c-tilt">벽 옆 물건은 기울여 잡기 (20–40°)</label></div>
+      <p class="note">가상 시간은 이동 250mm/s, 그리퍼 1초, 찍기 1.8초로 잡았습니다. 실제 속도는 실물에서 재야 합니다.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>가상으로 둔 것 (설계 전)</legend>
+      <ul class="assume">
+        <li><b>그리퍼</b>: 평행 2손가락, 최대 벌림 100, 플랜지 → 손가락 끝 130mm, 손가락 6 × 15 × 45, 몸통 너비 50</li>
+        <li><b>홈 사진 손가락 색</b>: 초록 = 깨끗함, 주황 = 밀어 넣기, 하늘색 = 기울여 잡기(벽 옆)</li>
+        <li><b>PLC</b>: 잡힘 신호(가정 레지스터 30003)</li>
+        <li><b>통</b>: 출력 전 치수와 권장 자리 그대로</li>
+        <li><b>페트병</b>: 500mL 생수병 가정(길이 210, 지름 65)</li>
+      </ul>
+      <div class="row"><input type="checkbox" id="c-sensor" checked><label for="c-sensor">잡힘 신호 사용 (못 잡으면 바로 알고 돌아옴)</label></div>
+      <div class="row"><input type="checkbox" id="c-bottle" checked><label for="c-bottle">페트병 인식 학습됨 (끄면 지금 모델처럼 못 찾음)</label></div>
+      <div class="rng"><label for="p-grip">못 잡을 확률</label><output id="o-grip">8%</output><input type="range" id="p-grip" min="0" max="40" value="8"></div>
+      <div class="rng"><label for="p-drop">통 밖에 떨어뜨릴 확률</label><output id="o-drop">3%</output><input type="range" id="p-drop" min="0" max="20" value="3"></div>
+      <div class="rng"><label for="p-miss">인식 놓칠 확률</label><output id="o-miss">2%</output><input type="range" id="p-miss" min="0" max="20" value="2"></div>
+      <div class="rng"><label for="p-conf">종류를 헷갈릴 확률</label><output id="o-conf">3%</output><input type="range" id="p-conf" min="0" max="20" value="3"></div>
+    </fieldset>
+  </section>
+
+  <section class="box log" aria-label="기록">
+    <h3>기록 (위가 최근)</h3>
+    <ol id="log"></ol>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="sim_core.js"></script>
+<script>
+"use strict";
+const S = SimCore, D = S.D;
+const $ = (id) => document.getElementById(id);
+const NAMES = { can: "캔", paper_cup: "종이컵", plastic_bottle: "페트병" };
+const VEL = 250, ROT = 60, GRIP_SEC = 1.0, SETTLE = 1.0, CAPTURE = 0.8;
+const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const clsColor = (c) => cssVar(c === "can" ? "--can" : c === "paper_cup" ? "--cup" : "--bottle");
+
+// ---------- 상태 ----------
+const hT = S.homeT();
+const st = {
+  world: [], robotT: S.clone(hT), open: S.SPEC.max_open, held: null, heldOff: null,
+  speed: 4, simTime: 0, running: false, stop: false, task: null,
+  lastCount: {}, failMem: [], stats: { cycles: 0, fail: 0, cycleTimes: [], verd: { in: 0, unchanged: 0, missing: 0, mixed: 0, wrongCall: 0 } },
+  lastShot: null, path: [], R: S.rng(1),
+};
+
+// ---------- 3D ----------
+THREE.Object3D.DefaultUp.set(0, 0, 1);
+const view = $("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const cam3 = new THREE.PerspectiveCamera(38, 1.6, 10, 8000);
+cam3.position.set(-420, -820, 760);
+const orbit = new THREE.OrbitControls(cam3, renderer.domElement);
+orbit.target.set(230, -40, 60);
+orbit.enableDamping = true;
+orbit.update();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a939c, 0.85));
+const sun = new THREE.DirectionalLight(0xffffff, 0.75); sun.position.set(-300, -500, 1200); scene.add(sun);
+
+const M = (color, extra) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.75, metalness: 0.05 }, extra || {}));
+function setSceneColors() {
+  scene.background = new THREE.Color(cssVar("--scene") || "#dde2e7");
+}
+setSceneColors();
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", setSceneColors);
+new MutationObserver(setSceneColors).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+// 작업대·범위
+const table = new THREE.Mesh(new THREE.PlaneGeometry(1300, 1200), M(0xb9c0c7));
+table.position.set(250, 0, S.TABLE_Z - 0.5); scene.add(table);
+const grid = new THREE.GridHelper(1300, 26, 0x8e979f, 0xa7afb6);
+grid.rotation.x = Math.PI / 2; grid.position.set(250, 0, S.TABLE_Z); grid.material.transparent = true; grid.material.opacity = 0.35; scene.add(grid);
+const ring = new THREE.Mesh(new THREE.RingGeometry(S.REACH.min, S.REACH.max, 96), new THREE.MeshBasicMaterial({ color: 0xdf5f0e, transparent: true, opacity: 0.10, side: THREE.DoubleSide }));
+ring.position.z = S.TABLE_Z + 0.3; scene.add(ring);
+const helpers = [grid, ring];          // 실제로는 없는 표시: 카메라 화면에서는 숨김
+for (const r of [S.REACH.min, S.REACH.max]) {
+  const g = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 129 }, (_, k) => new THREE.Vector3(r * Math.cos(k / 128 * 2 * Math.PI), r * Math.sin(k / 128 * 2 * Math.PI), S.TABLE_Z + 0.6)));
+  const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xdf5f0e, transparent: true, opacity: 0.55 }));
+  scene.add(line); helpers.push(line);
+}
+// 홈 카메라 화면 테두리(작업대 위)
+function footLine(C, z, color, opacity) {
+  const pts = [[0, 0], [S.K.W, 0], [S.K.W, S.K.H], [0, S.K.H], [0, 0]].map(([u, v]) => { const p = S.pixelToPlane(u, v, C, z); return new THREE.Vector3(p[0], p[1], z + 0.8); });
+  return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color, dashSize: 12, gapSize: 8, transparent: true, opacity }));
+}
+const homeFoot = footLine(S.cameraT(hT, S.HOME_Q6), S.TABLE_Z, 0x2a5d8f, 0.8); homeFoot.computeLineDistances(); scene.add(homeFoot); helpers.push(homeFoot);
+
+// 통
+function binMesh(w, l, h, t, color) {
+  const g = new THREE.Group(), mat = M(color, { roughness: 0.9 });
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(w + 2 * t, l + 2 * t, t), mat); floor.position.z = t / 2; g.add(floor);
+  for (const [sx, sy, bw, bl] of [[0, 1, w + 2 * t, t], [0, -1, w + 2 * t, t], [1, 0, t, l], [-1, 0, t, l]]) {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(bw, bl, h), mat);
+    wall.position.set(sx * (w / 2 + t / 2), sy * (l / 2 + t / 2), h / 2); g.add(wall);
+  }
+  return g;
+}
+let sourceBin = null;
+function buildSource() {
+  if (sourceBin) scene.remove(sourceBin);
+  sourceBin = binMesh(S.SOURCE.w, S.SOURCE.l, S.SOURCE.depth + S.SOURCE.floor, S.SOURCE.wall, 0x6f7781);
+  sourceBin.position.set(S.SOURCE.cx, S.SOURCE.cy, S.TABLE_Z);
+  sourceBin.rotation.z = S.SOURCE.ang * D;
+  scene.add(sourceBin);
+}
+buildSource();
+const CLS_HEX = { can: 0xe0a800, paper_cup: 0x2f9e4f, plastic_bottle: 0x1d84d6 };
+for (const [cls, b] of Object.entries(S.BINS)) {
+  const g = binMesh(160, 160, 100, 2, 0x5e666f);
+  const band = new THREE.Mesh(new THREE.BoxGeometry(164.4, 164.4, 8), M(CLS_HEX[cls]));
+  band.position.z = 96; g.add(band);
+  g.position.set(b.point[0], b.point[1], S.TABLE_Z); scene.add(g);
+}
+
+// 로봇(팔 모양은 대략: 1축은 추정값, 나머지는 2링크로 그림)
+const ORANGE = 0xe0732a, WHITE = 0xe9ecef;
+function link(r, color) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 24), M(color, { roughness: 0.5 })); scene.add(m); return m; }
+function setLink(m, a, b) {
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), dir = B.clone().sub(A), len = Math.max(1, dir.length());
+  m.position.copy(A).add(B).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  m.scale.set(1, len, 1);
+}
+const joint = (r, color) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), M(color, { roughness: 0.5 })); scene.add(m); return m; };
+const arm = { base: link(62, 0x9aa3ab), sh: link(46, WHITE), up: link(42, WHITE), fo: link(36, WHITE), wr: link(34, WHITE),
+  j2: joint(52, ORANGE), j3: joint(44, ORANGE), j4: joint(38, ORANGE), j6: joint(36, ORANGE) };
+const H1 = 152, L2 = 300, L3 = 270, WRIST_UP = 95;
+function drawArm(T) {
+  const j1 = S.estimateJ1(T) * D, u = [Math.cos(j1), Math.sin(j1)], n = [Math.sin(j1), -Math.cos(j1)], d = S.J1_LATERAL;
+  const F = S.posT(T), W = [F[0], F[1], F[2] + WRIST_UP];
+  const S0 = [0, 0, H1], S1 = [n[0] * d * 0.55, n[1] * d * 0.55, H1];
+  const rho = (W[0] - n[0] * d) * u[0] + (W[1] - n[1] * d) * u[1], dz = W[2] - H1;
+  let dist = Math.hypot(rho, dz); const cl = Math.min(dist, L2 + L3 - 1);
+  const base = Math.atan2(dz, rho), cosA = (L2 * L2 + cl * cl - L3 * L3) / (2 * L2 * cl);
+  const a = base + Math.acos(Math.max(-1, Math.min(1, cosA)));
+  const er = L2 * Math.cos(a), ez = H1 + L2 * Math.sin(a);
+  const S2 = [n[0] * d * 0.55, n[1] * d * 0.55, H1], E = [u[0] * er + n[0] * d * 0.55, u[1] * er + n[1] * d * 0.55, ez];
+  const E2 = [u[0] * er + n[0] * d, u[1] * er + n[1] * d, ez];
+  setLink(arm.base, [0, 0, S.TABLE_Z], S0); setLink(arm.sh, S0, S1); setLink(arm.up, S2, E); setLink(arm.fo, E2, W); setLink(arm.wr, W, F);
+  arm.j2.position.set(...S1); arm.j3.position.set(...E); arm.j4.position.set(...W); arm.j6.position.set(F[0], F[1], F[2] + 20);
+}
+// 그리퍼(플랜지 좌표: z = 도구 방향)
+const grip = new THREE.Group(); grip.matrixAutoUpdate = false; scene.add(grip);
+const gBody = new THREE.Mesh(new THREE.BoxGeometry(72, 50, 85), M(0x3a4148, { roughness: 0.6 })); gBody.position.z = 42.5; grip.add(gBody);
+const fingers = [0, 1].map(() => { const f = new THREE.Mesh(new THREE.BoxGeometry(6, 15, 45), M(0x2b3036)); f.position.z = 107.5; grip.add(f); return f; });
+// 카메라(카메라 좌표: z = 보는 방향)
+const camBox = new THREE.Group(); camBox.matrixAutoUpdate = false; scene.add(camBox);
+const cb = new THREE.Mesh(new THREE.BoxGeometry(150, 55, 70), M(0x22272d, { roughness: 0.4 })); cb.position.z = -36; camBox.add(cb);
+const lens = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 3, 20), M(0x0b0d10, { metalness: 0.5, roughness: 0.2 })); lens.rotation.x = Math.PI / 2; lens.position.set(-40, 0, 0.5); camBox.add(lens);
+const proj = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, 3, 20), M(0x0b0d10)); proj.rotation.x = Math.PI / 2; proj.position.set(40, 0, 0.5); camBox.add(proj);
+const frustum = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x2a5d8f, transparent: true, opacity: 0.5 }));
+frustum.geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(16 * 3), 3)); scene.add(frustum);
+const pathLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xdf5f0e }));
+scene.add(pathLine);
+
+const m4 = (T) => new THREE.Matrix4().set(T[0][0], T[0][1], T[0][2], T[0][3], T[1][0], T[1][1], T[1][2], T[1][3], T[2][0], T[2][1], T[2][2], T[2][3], 0, 0, 0, 1);
+
+// 물건 메시
+const objMesh = new Map();
+function makeObjMesh(o) {
+  const s = S.SHAPES[o.cls], g = new THREE.Group();
+  if (o.cls === "can") {
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(s.rTop, s.rBot, s.len, 28), M(0xc9cfd4, { metalness: 0.6, roughness: 0.35 }));
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(s.rTop + 0.4, s.rBot + 0.4, s.len * 0.62, 28), M(CLS_HEX.can, { metalness: 0.3, roughness: 0.45 }));
+    g.add(body, band);
+  } else if (o.cls === "paper_cup") {
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(s.rTop, s.rBot, s.len, 28, 1, true), M(0xf3efe6, { side: THREE.DoubleSide }));
+    const bottom = new THREE.Mesh(new THREE.CircleGeometry(s.rBot, 24), M(0xe9e3d6, { side: THREE.DoubleSide }));
+    bottom.rotation.x = Math.PI / 2; bottom.position.y = -s.len / 2;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(s.rTop, 1.6, 6, 28), M(CLS_HEX.paper_cup)); rim.rotation.x = Math.PI / 2; rim.position.y = s.len / 2;
+    g.add(cup, bottom, rim);
+  } else {
+    const glass = M(0x9fd2f5, { transparent: true, opacity: 0.62, roughness: 0.15 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(32.5, 32.5, 160, 28), glass); body.position.y = -25;
+    const sh = new THREE.Mesh(new THREE.CylinderGeometry(14, 32.5, 30, 28), glass); sh.position.y = 70;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 20, 20), M(CLS_HEX.plastic_bottle)); cap.position.y = 95;
+    const label = new THREE.Mesh(new THREE.CylinderGeometry(33, 33, 50, 28, 1, true), M(CLS_HEX.plastic_bottle, { side: THREE.DoubleSide })); label.position.y = -20;
+    g.add(body, sh, cap, label);
+  }
+  scene.add(g);
+  return g;
+}
+function syncObjects() {
+  for (const [id, m] of objMesh) if (!st.world.find((o) => o.id === id)) { scene.remove(m); objMesh.delete(id); }
+  for (const o of st.world) {
+    let m = objMesh.get(o.id);
+    if (!m) { m = makeObjMesh(o); objMesh.set(o.id, m); }
+    m.position.set(o.x, o.y, o.z);
+    const axis = o.standing ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(Math.cos(o.theta * D), Math.sin(o.theta * D), 0);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+  }
+}
+
+// 카메라 화면 렌더러(실제 K)
+const camGL = new THREE.WebGLRenderer({ canvas: $("camgl"), antialias: true });
+camGL.setSize(640, 512, false);
+const vcam = new THREE.Camera(); vcam.matrixAutoUpdate = false;
+(function setProjection() {
+  const { fx, fy, cx, cy, W, H } = S.K, n = 30, f = 4000;
+  vcam.projectionMatrix.set(2 * fx / W, 0, 1 - 2 * cx / W, 0, 0, 2 * fy / H, 2 * cy / H - 1, 0, 0, 0, -(f + n) / (f - n), -2 * f * n / (f - n), 0, 0, -1, 0);
+  vcam.projectionMatrixInverse.copy(vcam.projectionMatrix).invert();
+})();
+function currentCamT() { return S.cameraT(st.robotT); }
+function renderCam() {
+  const C = currentCamT();
+  vcam.matrix.copy(m4(C).multiply(new THREE.Matrix4().makeScale(1, -1, -1)));
+  vcam.updateMatrixWorld(true);
+  const bg = scene.background; scene.background = new THREE.Color(0x15181b);
+  const hide = [frustum, pathLine, ...helpers];
+  hide.forEach((h) => { h.visible = false; });
+  camGL.render(scene, vcam);
+  hide.forEach((h) => { h.visible = true; }); scene.background = bg;
+}
+
+function updateRobotVisuals() {
+  const T = st.robotT;
+  drawArm(T);
+  grip.matrix.copy(m4(T)); grip.matrixWorldNeedsUpdate = true;
+  const w = Math.max(0, st.open);
+  fingers[0].position.x = w / 2 + 3; fingers[1].position.x = -(w / 2 + 3);
+  const C = currentCamT();
+  camBox.matrix.copy(m4(C)); camBox.matrixWorldNeedsUpdate = true;
+  const pos = frustum.geometry.attributes.position, o = S.posT(C), corners = [[0, 0], [S.K.W, 0], [S.K.W, S.K.H], [0, S.K.H]].map(([u, v]) => S.pixelToPlane(u, v, C, S.TABLE_Z));
+  let k = 0;
+  for (let i = 0; i < 4; i++) { pos.setXYZ(k++, ...o); pos.setXYZ(k++, ...corners[i]); }
+  for (let i = 0; i < 4; i++) { pos.setXYZ(k++, ...corners[i]); pos.setXYZ(k++, ...corners[(i + 1) % 4]); }
+  pos.needsUpdate = true;
+  const F = S.posT(T), r = Math.hypot(F[0], F[1]);
+  $("hud").innerHTML = `플랜지 <b>${F.map((v) => v.toFixed(0).padStart(4)).join(" ")}</b> rz ${S.yawOf(T).toFixed(1)}<br>반경 ${r.toFixed(0)}mm · 추정 1축 ${S.estimateJ1(T).toFixed(1)}° · 6축 ${S.estimateQ6(T, hT, S.HOME_Q6, 1).toFixed(1)}°<br>그리퍼 ${st.open.toFixed(0)}mm${st.held ? " · " + NAMES[st.held.cls] + " 잡음" : ""}`;
+}
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h, false); cam3.aspect = w / h; cam3.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+// ---------- 움직임(가상 시간) ----------
+const STOP = new Error("정지");
+function runTask(update) { return new Promise((res, rej) => { st.task = { update, res, rej }; }); }
+function waitSim(sec) { let t = 0; return runTask((dt) => (t += dt) >= sec); }
+function moveAlong(poses) {
+  const segs = poses.map((T) => S.clone(T));
+  let i = 0, from = S.clone(st.robotT), t = 0, dur = segDur(from, segs[0]);
+  return runTask((dt) => {
+    t += dt;
+    while (i < segs.length && t >= dur) { t -= dur; from = segs[i]; i++; if (i < segs.length) dur = segDur(from, segs[i]); }
+    if (i >= segs.length) { setRobot(segs[segs.length - 1]); return true; }
+    setRobot(lerpT(from, segs[i], t / dur));
+    return false;
+  });
+}
+function segDur(a, b) {
+  const pa = S.posT(a), pb = S.posT(b);
+  return Math.max(0.05, Math.hypot(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]) / VEL, S.rotAngle(a, b) / ROT);
+}
+const lerpT = S.lerpPose;
+/** 잡은 물건은 손가락 끝에 붙어 같이 돈다(기울여 잡기 포함). 물건 긴 축은 회전을 따라가되 눕힌 채로 그림. */
+function setRobot(T) {
+  const T0 = st.robotT;
+  st.robotT = T;
+  if (st.held) {
+    const h = st.held, off = st.heldOff, M = S.mul(S.rotT(T), [0, 1, 2].map((i) => [0, 1, 2].map((j) => T0[j][i])));   // R·R0ᵀ
+    const turn = (v) => [0, 1, 2].map((r) => M[r][0] * v[0] + M[r][1] * v[1] + M[r][2] * v[2]);
+    st.heldOff = turn(off);
+    const ax = turn([Math.cos(h.theta * D), Math.sin(h.theta * D), 0]);
+    if (Math.hypot(ax[0], ax[1]) > 1e-6) h.theta = Math.atan2(ax[1], ax[0]) / D;
+    const tp = S.tipOf(T);
+    h.x = tp[0] + st.heldOff[0]; h.y = tp[1] + st.heldOff[1]; h.z = tp[2] + st.heldOff[2];
+  }
+}
+function gripTo(w) { const w0 = st.open; let t = 0; return runTask((dt) => { t += dt; st.open = w0 + (w - w0) * Math.min(1, t / GRIP_SEC); return t >= GRIP_SEC; }); }
+
+let lastFrame = performance.now();
+function frame(now) {
+  const dtReal = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now;
+  if (st.task) {
+    const dt = dtReal * st.speed;
+    st.simTime += dt;
+    if (st.stop) { const t = st.task; st.task = null; t.rej(STOP); }
+    else if (st.task.update(dt)) { const t = st.task; st.task = null; t.res(); }
+  }
+  syncObjects(); updateRobotVisuals(); orbit.update();
+  renderer.render(scene, cam3);
+  renderCam();
+  drawLiveOverlay();
+  $("t-time").textContent = fmtTime(st.simTime);
+  requestAnimationFrame(frame);
+}
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+// ---------- 설정 ----------
+const cfg = () => {
+  const air = document.querySelector("input[name=mode]:checked").value === "air";
+  return {
+    pick: Object.assign({}, S.PICK, { air: air ? 100 : 0, check_drop: $("c-check").checked }), air,
+    sensor: $("c-sensor").checked, bottle: $("c-bottle").checked, tilt: $("c-tilt").checked,
+    pGrip: +$("p-grip").value / 100, pDrop: +$("p-drop").value / 100, pMiss: +$("p-miss").value / 100, pConf: +$("p-conf").value / 100,
+  };
+};
+for (const [id, out] of [["p-grip", "o-grip"], ["p-drop", "o-drop"], ["p-miss", "o-miss"], ["p-conf", "o-conf"], ["standing", "o-standing"]])
+  $(id).addEventListener("input", () => { $(out).textContent = $(id).value + "%"; });
+document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => {
+  st.speed = +b.dataset.speed; document.querySelectorAll(".seg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+}));
+
+// ---------- 기록 ----------
+function log(msg, cls) {
+  const li = document.createElement("li"); if (cls) li.className = cls;
+  li.innerHTML = `<time>${fmtTime(st.simTime)}</time><span></span>`; li.lastChild.textContent = msg;
+  $("log").prepend(li);
+  while ($("log").children.length > 300) $("log").lastChild.remove();
+}
+function setStatus(s, text) { $("status").dataset.s = s; $("status").textContent = text; }
+function setSteps(steps, now, skipFrom) {
+  const box = $("steps"); box.innerHTML = '<span class="lead">사이클 단계</span>';
+  steps.forEach((s, i) => {
+    const c = document.createElement("span"); c.className = "chip" + (i < now ? " done" : i === now ? " now" : "") + (skipFrom !== undefined && i >= skipFrom && i !== now ? " skip" : "");
+    c.textContent = s.label; box.append(c);
+  });
+}
+function refreshStats() {
+  const w = st.world;
+  $("t-ok").textContent = w.filter((o) => o.state === "bin" && o.bin === o.cls).length;
+  $("t-wrong").textContent = w.filter((o) => o.state === "bin" && o.bin !== o.cls).length;
+  $("t-floor").textContent = w.filter((o) => o.state === "floor").length;
+  $("t-left").textContent = w.filter((o) => o.state === "source").length;
+  $("t-fail").textContent = st.stats.fail;
+  $("t-cyc").textContent = st.stats.cycles;
+  const ct = st.stats.cycleTimes; $("t-avg").textContent = ct.length ? (ct.reduce((a, b) => a + b, 0) / ct.length).toFixed(1) : "—";
+  const v = st.stats.verd;
+  $("verd").innerHTML = v.in + v.unchanged + v.missing ? `확인 판정: 들어감 <b>${v.in}</b> · 그대로 <b>${v.unchanged}</b> · 안 보임 <b>${v.missing}</b> · 섞임 <b>${v.mixed}</b> · 실제와 다른 판정 <b>${v.wrongCall}</b>` : "확인 판정: 아직 없음";
+}
+
+// ---------- 장면 ----------
+function newScene() {
+  if (st.running) return;
+  const [w, l] = $("binsize").value.split("x").map(Number);
+  S.setSource(w, l); buildSource();
+  const counts = { can: +$("n-can").value, paper_cup: +$("n-cup").value, plastic_bottle: +$("n-bottle").value };
+  const seed = Math.max(0, Math.floor(+$("seed").value || 0));
+  st.world = S.makeScene(counts, +$("standing").value / 100, seed);
+  st.R = S.rng(seed * 2654435761 >>> 0);
+  st.robotT = S.clone(hT); st.open = S.SPEC.max_open; st.held = null; st.simTime = 0;
+  st.lastCount = {}; st.lastTruth = {}; st.failMem = []; st.stats = { cycles: 0, fail: 0, tilted: 0, cycleTimes: [], verd: { in: 0, unchanged: 0, missing: 0, mixed: 0, wrongCall: 0 } };
+  st.path = []; pathLine.geometry.setFromPoints([]);
+  const want = counts.can + counts.paper_cup + counts.plastic_bottle, got = st.world.length;
+  $("placewarn").hidden = got === want;
+  $("placewarn").textContent = `집는 통이 작아 ${want - got}개를 못 놓았습니다(한 층으로 ${got}개). 통 크기를 키우거나 개수를 줄여 보세요.`;
+  for (const id of ["shot-home", "shot-check"]) $(id).getContext("2d").clearRect(0, 0, 640, 512);
+  $("cap-check").textContent = "확인 사진: 아직 없음";
+  $("log").innerHTML = ""; setSteps([], -1); setStatus("idle", "대기");
+  log(`새 장면 ${seed}번: ${S.CLASSES.map((c) => `${NAMES[c]} ${st.world.filter((o) => o.cls === c).length}`).join(", ")}${got < want ? ` (못 놓음 ${want - got})` : ""}, 통 ${w} × ${l}`, "head");
+  syncObjects(); refreshStats();
+  requestAnimationFrame(() => shootHome(true));
+}
+
+// ---------- 인식(가상) ----------
+const R = () => st.R();
+function detect(objs, C, c) {
+  const dets = [];
+  for (const o of objs) {
+    const [u, v, z] = S.project([o.x, o.y, o.z], C);
+    if (z <= 0 || u < 0 || v < 0 || u >= S.K.W || v >= S.K.H) continue;
+    if (o.cls === "plastic_bottle" && !c.bottle) continue;
+    if (R() < c.pMiss) continue;
+    let cls = o.cls;
+    if (R() < c.pConf) { const others = S.CLASSES.filter((k) => k !== o.cls && (k !== "plastic_bottle" || c.bottle)); cls = others[Math.floor(R() * others.length)]; }
+    dets.push({ obj: o, cls, conf: 0.72 + 0.25 * R() });
+  }
+  return dets;
+}
+
+function drawObjOutline(ctx, o, C, color, label) {
+  const fp = S.footprint(o), z = o.standing ? o.z + S.SHAPES[o.cls].len / 2 : o.z + S.SHAPES[o.cls].radius;
+  ctx.beginPath();
+  fp.forEach((p, i) => { const [u, v] = S.project([p[0], p[1], z], C); i ? ctx.lineTo(u / 2, v / 2) : ctx.moveTo(u / 2, v / 2); });
+  ctx.closePath(); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+  ctx.globalAlpha = 0.18; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
+  if (label) {
+    const [u, v] = S.project([o.x, o.y, z], C);
+    ctx.font = "600 12px " + cssVar("--sans"); const w = ctx.measureText(label).width + 8;
+    ctx.fillStyle = "rgba(0,0,0,0.65)"; ctx.fillRect(u / 2 - w / 2, v / 2 - 24, w, 17);
+    ctx.fillStyle = color; ctx.textAlign = "center"; ctx.fillText(label, u / 2, v / 2 - 11); ctx.textAlign = "left";
+  }
+}
+function drawGraspFingers(ctx, g, C, color, n) {
+  const t = g.yaw * D, c = [Math.cos(t), Math.sin(t)];
+  if (g.tilt) {           // 기울여 잡기: 손가락 끝면(비스듬한 상자의 끝)
+    for (const b of S.gripperBoxes(g).slice(0, 2)) {
+      const face = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [0, 1, 2].map((r) => b.c[r] + b.axes[0][r] * b.half[0] * i + b.axes[1][r] * b.half[1] * j + b.axes[2][r] * b.half[2]));
+      ctx.beginPath(); face.forEach((p, k) => { const [u, v] = S.project(p, C); k ? ctx.lineTo(u / 2, v / 2) : ctx.moveTo(u / 2, v / 2); });
+      ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+    }
+  } else for (const sd of [1, -1]) {
+    const s = [c[0] * sd, c[1] * sd], fc = [g.center[0] + s[0] * (g.open_w / 2 + 3), g.center[1] + s[1] * (g.open_w / 2 + 3)];
+    const poly = S.rectPoly(fc, s, 3, 7.5);
+    ctx.beginPath(); poly.forEach((p, i) => { const [u, v] = S.project([p[0], p[1], g.center[2]], C); i ? ctx.lineTo(u / 2, v / 2) : ctx.moveTo(u / 2, v / 2); });
+    ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+  }
+  const [u, v] = S.project(g.center, C);
+  ctx.beginPath(); ctx.arc(u / 2, v / 2, 4, 0, 2 * Math.PI); ctx.fillStyle = color; ctx.fill();
+  if (n) { ctx.font = "700 13px " + cssVar("--mono"); ctx.fillStyle = "#fff"; ctx.fillText(String(n), u / 2 + 7, v / 2 + 15); }
+}
+function copyCam(id) {
+  renderCam();
+  const ctx = $(id).getContext("2d"); ctx.clearRect(0, 0, 640, 512); ctx.drawImage($("camgl"), 0, 0, 640, 512); return ctx;
+}
+let liveOverlay = null;   // {until, draw(ctx)}
+function drawLiveOverlay() {
+  const ctx = $("camov").getContext("2d"); ctx.clearRect(0, 0, 640, 512);
+  if (liveOverlay && st.simTime < liveOverlay.until) liveOverlay.draw(ctx);
+}
+
+/** 홈에서 한 장 → 인식 → 잡을 자리. */
+async function shootHome(instant) {
+  const c = cfg();
+  if (!instant) await waitSim(SETTLE + CAPTURE);
+  const C = currentCamT();
+  const src = st.world.filter((o) => o.state === "source" || o.state === "floor");
+  const dets = detect(src, C, c);
+  const inBin = dets.filter((d) => d.obj.state === "source");
+  const outside = dets.filter((d) => d.obj.state !== "source");
+  S.OPT.tilt = c.tilt;
+  const plan = S.planGrasps(inBin, st.world, C);
+  const top = Math.max(-Infinity, ...inBin.map((d) => S.topZ(d.obj)));
+  const ctx = copyCam("shot-home");
+  const draw = (ctx) => {
+    inBin.forEach((d) => drawObjOutline(ctx, d.obj, C, clsColor(d.cls), `${NAMES[d.cls]} ${d.conf.toFixed(2)}`));
+    outside.forEach((d) => drawObjOutline(ctx, d.obj, C, cssVar("--bad"), "통 밖"));
+    plan.rejected.forEach((r) => { const o = inBin[r.det].obj, [u, v] = S.project([o.x, o.y, o.z], C); ctx.font = "700 18px " + cssVar("--mono"); ctx.fillStyle = "#ff4d4d"; ctx.fillText("×", u / 2 - 5, v / 2 + 6); });
+    plan.grasps.forEach((g, i) => drawGraspFingers(ctx, g, C, g.tilt ? "#4cc3ff" : g.state === "clear" ? "#35d07f" : "#ffa31a", i + 1));
+  };
+  draw(ctx);
+  liveOverlay = { until: st.simTime + 2.5, draw };
+  $("cap-home").textContent = `홈 사진: 인식 ${inBin.length}개, 잡기 ${plan.grasps.length}개`;
+  log(`찍기: 인식 ${inBin.length}개, 잡을 수 있음 ${plan.grasps.length}개${outside.length ? `, 통 밖 ${outside.length}개` : ""}`);
+  plan.grasps.forEach((g, i) => log(`  ${i + 1}. ${NAMES[g.cls]} ${g.tilt ? `기울여 잡기 ${Math.abs(g.tilt)}°` : g.state === "clear" ? "깨끗함" : "밀어 넣기"} 점수 ${g.score.toFixed(2)} → ${NAMES[g.cls]} 통${g.cls !== g.obj.cls ? " (실제로는 " + NAMES[g.obj.cls] + ")" : ""}`));
+  plan.rejected.forEach((r) => log(`  × ${NAMES[inBin[r.det].cls]}: ${r.reason}`, "warn"));
+  st.lastShot = { dets: inBin, plan, top, missingFromShot: st.world.filter((o) => o.state === "source").length - inBin.length };
+  return st.lastShot;
+}
+
+// ---------- 한 사이클 ----------
+const atHome = () => Math.hypot(...S.posT(st.robotT).map((v, i) => v - S.posT(hT)[i])) < 1;
+function remembered(g) { return st.failMem.find((f) => f.cls === g.cls && Math.hypot(f.x - g.center[0], f.y - g.center[1]) < 40); }
+function rememberFail(g) {
+  const f = remembered(g);
+  if (f) { f.n++; f.x = g.center[0]; f.y = g.center[1]; } else st.failMem.push({ cls: g.cls, x: g.center[0], y: g.center[1], n: 1 });
+}
+function pickable(shot) { return shot.plan.grasps.filter((g) => { const f = remembered(g); return !(f && f.n >= 3); }); }
+
+async function runCycle(g) {
+  const c = cfg(), t0 = st.simTime;
+  const { steps, problems } = S.pickSequence(g, hT, S.BINS, c.pick, st.lastShot.top, S.HOME_Q6, g.cls);
+  if (problems.length) { log(`갈 수 없음: ${problems.slice(0, 2).join("; ")}`, "bad"); rememberFail(g); rememberFail(g); rememberFail(g); return; }
+  const flat = [].concat(...steps.map((s) => s.poses));
+  st.path = flat; pathLine.geometry.setFromPoints([S.posT(hT), ...flat.map(S.posT)].map((p) => new THREE.Vector3(...p)));
+  log(`사이클 ${st.stats.cycles + 1}: ${NAMES[g.cls]} 집어서 ${NAMES[g.cls]} 통으로${g.tilt ? ` (기울여 잡기 ${Math.abs(g.tilt)}°)` : ""}${c.air ? " (공중 연습)" : ""}`, "head");
+  if (g.tilt) st.stats.tilted++;
+  const o = g.obj;
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    setSteps(steps, i);
+    if (s.kind === "move") await moveAlong(s.poses);
+    else if (s.kind === "open") {
+      if (s.label === "놓기") {
+        await gripTo(s.arg);
+        if (st.held) dropHeld(g.cls, c);
+      } else await gripTo(s.arg);
+    } else if (s.kind === "close") {
+      const real = !c.air;
+      const pFail = c.pGrip + (g.state === "wedge" ? 0.1 : 0);
+      const success = real && R() >= pFail;
+      if (success) {
+        await gripTo(Math.max(0, g.open_w - 2 * S.SPEC.margin - 2));
+        st.held = o; o.state = "held";
+        const tp = S.tipOf(st.robotT); st.heldOff = [o.x - tp[0], o.y - tp[1], o.z - tp[2]];
+      } else {
+        await gripTo(real ? 0 : Math.max(0, g.open_w - 2 * S.SPEC.margin));
+        if (real) {
+          o.x += (R() - 0.5) * 16; o.y += (R() - 0.5) * 16; o.theta += (R() - 0.5) * 16;
+          st.stats.fail++; refreshStats();
+          if (c.sensor) {
+            log("못 잡음: 잡힘 신호 0 → 빈손으로 올라가 홈으로, 다시 찍기", "bad");
+            rememberFail(g);
+            const lift = steps[4].poses[steps[4].poses.length - 1];
+            const ab = S.abortSequence(st.robotT, hT, lift[2][3]);
+            setSteps(steps, i, i + 1);
+            await gripTo(S.SPEC.max_open);
+            for (const a of ab) await moveAlong(a.poses);
+            st.stats.cycles++; st.stats.cycleTimes.push(st.simTime - t0); refreshStats();
+            return;
+          }
+          log("못 잡음(잡힘 신호 없음: 모르고 계속 진행)", "warn");
+        }
+      }
+    } else if (s.kind === "check") {
+      await waitSim(SETTLE + CAPTURE);
+      const v = checkBin(s.arg, c);
+      if (v !== "in" && !c.air) rememberFail(g);
+    }
+  }
+  setSteps(steps, steps.length);
+  st.stats.cycles++; st.stats.cycleTimes.push(st.simTime - t0); refreshStats();
+}
+
+function dropHeld(binCls, c) {
+  const o = st.held; st.held = null;
+  const b = S.BINS[binCls], s = S.SHAPES[o.cls];
+  if (R() < c.pDrop) {
+    const a = R() * 2 * Math.PI, d = 112 + 30 * R();
+    o.x = b.point[0] + d * Math.cos(a); o.y = b.point[1] + d * Math.sin(a); o.z = S.TABLE_Z + s.radius; o.theta = R() * 360; o.standing = false; o.state = "floor";
+    log(`놓기 실수: ${NAMES[o.cls]}이(가) 통 밖에 떨어짐`, "bad");
+  } else {
+    o.standing = false; o.theta = R() * 360;
+    const lim = 80 - Math.min(s.len / 2, 40) - 4;
+    o.x = b.point[0] + (R() - 0.5) * 2 * Math.max(5, lim * 0.5); o.y = b.point[1] + (R() - 0.5) * 2 * Math.max(5, lim * 0.5);
+    const under = st.world.filter((q) => q !== o && q.state === "bin" && q.bin === binCls && S.polysOverlap(S.footprint(q), S.footprint(o)));
+    o.z = S.PICK.bin_floor + s.radius + under.reduce((m, q) => Math.max(m, S.topZ(q) - S.PICK.bin_floor), 0);
+    o.state = "bin"; o.bin = binCls;
+  }
+  refreshStats();
+}
+
+function checkBin(cls, c) {
+  const C = currentCamT(), b = S.BINS[cls];
+  const near = st.world.filter((o) => o.state === "bin" || o.state === "floor");
+  const dets = detect(near, C, c);
+  const counts = S.binContents(dets.map((d) => [d.cls, [d.obj.x, d.obj.y, d.obj.z]]), b, S.PICK.bin_half);
+  const verdict = S.dropVerdict(cls, counts, st.lastCount[cls]);
+  const truth = st.world.filter((o) => o.state === "bin" && o.bin === cls && o.cls === cls).length;
+  const truthVerdict = truth === 0 ? "missing" : (st.lastTruth && st.lastTruth[cls] !== undefined && truth <= st.lastTruth[cls]) ? "unchanged" : "in";
+  st.lastTruth = Object.assign(st.lastTruth || {}, { [cls]: truth });
+  st.lastCount[cls] = counts[cls] || 0;
+  const mixed = Object.entries(counts).filter(([k, n]) => k !== cls && n > 0);
+  const v = st.stats.verd; v[verdict]++; if (mixed.length) v.mixed++; if (!c.air && verdict !== truthVerdict) v.wrongCall++;
+  const ctx = copyCam("shot-check");
+  const draw = (ctx) => {
+    const h = S.PICK.bin_half, rim = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([dx, dy]) => S.project([b.point[0] + dx, b.point[1] + dy, S.PICK.bin_top], C));
+    ctx.beginPath(); rim.forEach(([u, v], i) => (i ? ctx.lineTo(u / 2, v / 2) : ctx.moveTo(u / 2, v / 2))); ctx.closePath();
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+    dets.forEach((d) => drawObjOutline(ctx, d.obj, C, clsColor(d.cls), NAMES[d.cls]));
+    const words = { in: "들어감", unchanged: "그대로", missing: "안 보임" };
+    ctx.font = "700 15px " + cssVar("--sans"); const text = `${NAMES[cls]} 통: ${words[verdict]}${mixed.length ? " · 섞임" : ""}`;
+    ctx.fillStyle = "rgba(0,0,0,0.7)"; ctx.fillRect(8, 8, ctx.measureText(text).width + 16, 26);
+    ctx.fillStyle = verdict === "in" && !mixed.length ? "#35d07f" : "#ffb02e"; ctx.fillText(text, 16, 26);
+  };
+  draw(ctx);
+  liveOverlay = { until: st.simTime + 2.5, draw };
+  const words = { in: "들어감", unchanged: "개수 그대로(가려졌거나 안 들어감)", missing: "안 보임" };
+  $("cap-check").textContent = `확인 사진: ${NAMES[cls]} 통 ${words[verdict].split("(")[0]}`;
+  log(`확인: ${NAMES[cls]} 통 안 ${Object.entries(counts).map(([k, n]) => NAMES[k] + " " + n).join(", ") || "비어 있음"} → ${words[verdict]}${mixed.length ? ", 다른 종류 섞임" : ""}${c.air ? " (공중 연습: 안 보이는 게 정상)" : ""}`,
+    verdict === "in" && !mixed.length ? "ok" : "warn");
+  refreshStats();
+  return verdict;
+}
+
+// ---------- 버튼 ----------
+function lock(on) {
+  st.running = on;
+  for (const id of ["b-shot", "b-cycle", "b-auto", "b-home", "b-new", "b-rand", "binsize", "n-can", "n-cup", "n-bottle", "standing", "seed"]) $(id).disabled = on;
+}
+async function guarded(fn) {
+  if (st.running) return;
+  lock(true); st.stop = false; setStatus("run", "동작 중");
+  try { await fn(); }
+  catch (e) {
+    if (e === STOP) { log("정지했습니다. 홈으로를 누르면 돌아갑니다.", "bad"); setStatus("stop", "정지"); if (st.held) { log(`${NAMES[st.held.cls]}을(를) 잡은 채로 멈춤`, "warn"); } lock(false); return; }
+    log("오류: " + e.message, "bad"); console.error(e);
+  }
+  lock(false);
+  if ($("status").dataset.s === "run") setStatus("idle", "대기");
+}
+async function oneCycle() {
+  if (!atHome()) { log("홈이 아닙니다. 홈으로를 먼저 누르세요.", "warn"); return false; }
+  const shot = st.lastShot || await shootHome();
+  const list = pickable(shot);
+  if (!list.length) { reportEnd(shot); return false; }
+  await runCycle(list[0]);
+  st.lastShot = null;
+  if (atHome()) await shootHome();
+  return true;
+}
+function reportEnd(shot) {
+  const left = st.world.filter((o) => o.state === "source"), floor = st.world.filter((o) => o.state === "floor");
+  if (!left.length) {
+    log(`끝: 집는 통이 비었습니다.${floor.length ? ` 통 밖에 떨어진 ${floor.length}개는 사람이 치워야 합니다.` : ""}`, "ok");
+    setStatus("done", "끝");
+  } else {
+    const why = shot.plan.rejected.map((r) => r.reason);
+    const skipped = shot.plan.grasps.length - pickable(shot).length;
+    const unseen = left.length - shot.dets.length;
+    log(`멈춤: 남은 ${left.length}개를 잡을 수 없습니다${why.length ? ` (${[...new Set(why)].join(", ")})` : ""}${skipped ? `, 3번 실패해 건너뜀 ${skipped}개` : ""}${unseen > 0 ? `, 인식 못 함 ${unseen}개` : ""} → 사람 확인 필요`, "warn");
+    setStatus("stop", "사람 필요");
+  }
+  log(`요약: 맞는 통 ${$("t-ok").textContent}, 잘못된 통 ${$("t-wrong").textContent}, 통 밖 ${$("t-floor").textContent}, 남음 ${$("t-left").textContent}, 못 잡음 ${st.stats.fail}회, 사이클 ${st.stats.cycles}번(기울여 잡기 ${st.stats.tilted}번), 가상 ${fmtTime(st.simTime)}`, "head");
+}
+$("b-new").addEventListener("click", newScene);
+$("b-rand").addEventListener("click", () => { $("seed").value = Math.floor(Math.random() * 9999); newScene(); });
+$("binsize").addEventListener("change", newScene);
+$("b-shot").addEventListener("click", () => guarded(async () => { if (!atHome()) { log("홈이 아닙니다.", "warn"); return; } await shootHome(); }));
+$("b-cycle").addEventListener("click", () => guarded(oneCycle));
+$("b-auto").addEventListener("click", () => guarded(async () => {
+  log("자동 반복 시작: 빌 때까지, 같은 자리 3번 실패면 건너뜀", "head");
+  let guard = 0;
+  while (guard++ < 60) { if (!(await oneCycle())) return; }
+  log("60사이클을 넘어 멈춥니다", "warn");
+}));
+$("b-stop").addEventListener("click", () => { if (st.running) st.stop = true; });
+$("b-home").addEventListener("click", () => guarded(async () => {
+  if (atHome()) { log("이미 홈입니다"); return; }
+  const steps = S.interpolate(st.robotT, hT), probs = S.checkPath(steps, S.posT(hT));
+  if (probs.length) { log(`홈 경로가 범위 밖: ${probs[0]} → 펜던트로 옮긴 셈 치고 홈에 둡니다`, "warn"); st.robotT = S.clone(hT); }
+  else await moveAlong(steps);
+  if (st.held) { log(`${NAMES[st.held.cls]}을(를) 들고 있어 집는 통에 내려놓습니다`); const o = st.held; st.held = null; o.state = "source"; o.z = S.SOURCE_FLOOR + S.SHAPES[o.cls].radius; [o.x, o.y] = S.sourceToBase(0, 0); }
+  st.open = S.SPEC.max_open; st.lastShot = null; await shootHome();
+  setStatus("idle", "대기");
+}));
+
+resize();
+newScene();
+requestAnimationFrame(frame);
+</script>

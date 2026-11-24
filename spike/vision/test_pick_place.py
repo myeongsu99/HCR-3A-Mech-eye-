@@ -31,6 +31,10 @@ def flange_z(T):
 
 
 class SequenceTests(unittest.TestCase):
+    @staticmethod
+    def vertical():
+        return pp.pick_sequence(CAN, HOME_T, pp.DEFAULT_BINS, cfg(), object_top=40.0)[0]
+
     def setUp(self):
         self.steps, self.problems = pp.pick_sequence(CAN, HOME_T, pp.DEFAULT_BINS, cfg(), object_top=40.0)
 
@@ -103,6 +107,75 @@ class AroundBaseTests(unittest.TestCase):
             r = [float(np.hypot(*T[:2, 3])) for T in steps[k].poses]
             self.assertGreaterEqual(min(r), 200.0, steps[k].label)
         np.testing.assert_allclose(steps[5].poses[-1][:2, 3], [150.0, 230.0], atol=1e-6)
+
+
+def tip_of(T, c=None):
+    """플랜지 자세 → 손가락 끝 가운데(도구 축으로 tool_len)."""
+    c = c or pp.PickConfig()
+    return T[:3, 3] + T[:3, 2] * c.tool_len
+
+
+SRC = np.array([326.0, -83.0, -9.6 + 32.5])                    # 집는 통 가운데에 누운 캔
+
+
+class TiltSequenceTests(unittest.TestCase):
+    """기울여 잡기(11-23): 비스듬히 들어가 잡고, 같은 기울기로 위로 들고, 통 위에서는 수직."""
+    def seq(self, yaw=90.0, tilt=40.0, **kw):
+        g = gp.Grasp(0, "can", SRC.copy(), yaw, 75.0, state="clear", tilt=tilt)
+        return g, pp.pick_sequence(g, HOME_T, pp.DEFAULT_BINS, cfg(**kw), object_top=50.0)
+
+    def test_same_steps_and_reachable(self):
+        _, (steps, problems) = self.seq()
+        self.assertEqual([s.label for s in steps], [s.label for s in SequenceTests.vertical()])
+        self.assertEqual(problems, [])
+
+    def test_down_pose_points_fingers_along_tilt(self):
+        g, (steps, _) = self.seq()
+        down = steps[2].poses[-1]
+        c3, a3, _ = gp.tool_axes(g.yaw, g.tilt)
+        np.testing.assert_allclose(down[:3, 2], a3, atol=1e-9)                 # 도구 축 = 손가락 방향
+        self.assertAlmostEqual(abs(float(down[:3, 0] @ c3)), 1.0, places=9)    # 플랜지 x = 닫는 방향(부호는 rz에 따라)
+        np.testing.assert_allclose(tip_of(down), g.center, atol=1e-6)
+
+    def test_approach_comes_in_along_fingers(self):
+        g, (steps, _) = self.seq()
+        _, a3, _ = gp.tool_axes(g.yaw, g.tilt)
+        np.testing.assert_allclose(tip_of(steps[0].poses[-1]), g.center - a3 * pp.PickConfig().approach, atol=1e-6)
+        tips = np.array([tip_of(T) for T in steps[2].poses])                     # 하강: 손가락 방향 직선
+        d = tips - tips[0]
+        self.assertLess(float(np.max(np.linalg.norm(np.cross(d, a3), axis=1))), 1e-6)
+
+    def test_lift_keeps_tilt_then_bin_is_vertical(self):
+        g, (steps, _) = self.seq()
+        lift = steps[4].poses[-1]
+        np.testing.assert_allclose(lift[:3, :3], steps[2].poses[-1][:3, :3], atol=1e-9)
+        np.testing.assert_allclose(tip_of(lift)[:2], g.center[:2], atol=1e-6)
+        np.testing.assert_allclose(steps[6].poses[-1][:3, 2], [0.0, 0.0, -1.0], atol=1e-9)
+
+    def test_opens_exact_width(self):
+        """기울여 잡기는 계산한 벌림 그대로(더 벌리면 벽 쪽 손가락이 벽에 닿음)."""
+        g, (steps, _) = self.seq()
+        self.assertAlmostEqual(steps[1].arg, g.open_w)
+
+    def test_flipped_rz_keeps_physical_tilt(self):
+        """yaw 150 → rz는 −30(180 뒤집힘). 손가락 방향(a3)은 yaw 기준 그대로."""
+        g, (steps, _) = self.seq(yaw=150.0, tilt=35.0)
+        _, a3, _ = gp.tool_axes(150.0, 35.0)
+        np.testing.assert_allclose(steps[2].poses[-1][:3, 2], a3, atol=1e-9)
+
+    def test_no_tilt_is_unchanged(self):
+        g = gp.Grasp(0, "can", SRC.copy(), 90.0, 75.0, state="clear")
+        a, _ = pp.pick_sequence(g, HOME_T, pp.DEFAULT_BINS, cfg(), object_top=50.0)
+        b, _ = pp.pick_sequence(gp.Grasp(0, "can", SRC.copy(), 90.0, 75.0, state="clear", tilt=0.0),
+                                HOME_T, pp.DEFAULT_BINS, cfg(), object_top=50.0)
+        for sa, sb in zip(a, b):
+            np.testing.assert_allclose(np.array(sa.poses), np.array(sb.poses), atol=1e-12)
+
+    def test_air_raises_tilted_poses(self):
+        _, (base, _) = self.seq()
+        _, (air, problems) = self.seq(air=100.0)
+        self.assertEqual(problems, [])
+        np.testing.assert_allclose(tip_of(air[2].poses[-1]), tip_of(base[2].poses[-1]) + [0, 0, 100.0], atol=1e-6)
 
 
 def camera_at(T):

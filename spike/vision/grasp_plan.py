@@ -22,6 +22,8 @@ class GripperSpec:
     finger_width: float = 15.0   # 손가락 너비(물건 긴 방향)
     finger_len: float = 45.0     # 손가락 길이
     margin: float = 5.0          # 물건 양쪽 여유(벌릴 때)
+    body_width: float = 50.0     # 몸통(MS3008 + 기구) 너비(물건 긴 방향). 닫는 방향 반폭은 벌림/2 + 손가락 두께
+    body_len: float = 85.0       # 손바닥 → 플랜지(= 도구 길이 130 − 손가락 45)
 
 
 @dataclass
@@ -29,12 +31,14 @@ class Shape:
     radius: float                # 눕힌 단면 반지름(mm) → 잡는 높이 = 작업대 + 반지름
     grasp_frac: float            # 긴 방향 잡는 곳(좁은 끝에서의 비율)
     narrow_end_bottom: bool = False   # 종이컵: 좁은 쪽이 바닥, 그쪽에서 grasp_frac
+    taper: float = 0.0           # 긴 방향 1mm당 폭 변화(좁은 끝 → 넓은 끝). 가려짐 판정에 씀
+    min_width: float = 0.0       # 잡는 곳 실제 폭의 하한(mm). 몸 전체가 가려져 제 폭을 모를 때 기준
 
 
 SHAPES: Dict[str, Shape] = {
-    "can": Shape(32.5, 0.5),                       # 실측(11-20): 지름 65, 길이 120mm
-    "paper_cup": Shape(29.5, 0.35, True),          # 실측: 윗지름 73, 아랫지름 50, 높이 76 → 잡는 곳 지름 약 58. 입구는 약해서 바닥 쪽
-    "plastic_bottle": Shape(32.5, 0.4),
+    "can": Shape(32.5, 0.5, min_width=53.0),       # 실측(11-20): 지름 65, 길이 120mm. 11-24: 240·250mL 가는 캔은 지름 53 × 길이 약 140
+    "paper_cup": Shape(29.5, 0.35, True, (73 - 50) / 76, min_width=52.0),          # 실측: 윗지름 73, 아랫지름 50, 높이 76 → 잡는 곳 지름 약 58. 입구는 약해서 바닥 쪽
+    "plastic_bottle": Shape(32.5, 0.4, min_width=55.0),   # 가정(치수 받기 전)
 }
 ANGLES = (0.0, -15.0, 15.0, -30.0, 30.0)
 OFFSETS = (0.0, -10.0, 10.0, -20.0, 20.0)
@@ -44,6 +48,12 @@ TIP_BELOW = 5.0          # 손가락 끝 = 잡는 높이 − 5mm (작업대 + 3m
 OBST_TOL = 2.0           # 손가락 끝보다 이만큼 넘게 높은 점이 걸림(뎁스 잡음)
 LOCAL_R = 150.0          # 걸림 확인할 점: 물건 중심에서 이 반경 안(mm). 손가락·밀어 낼 자리는 이 안에 있음
 PUSH_ROOM_Z = 5.0        # 밀어 낼 물건 바깥쪽: 작업대보다 이만큼 높은 점이 있으면 막힘
+# 기울여 잡기(11-23): 벽 옆 물건. 물건 긴 축 둘레로 기울여 벽 쪽 손가락이 위에서 비스듬히 들어간다.
+# 캔(벌림 75) 계산: 벽 쪽 틈이 0°는 11mm, 20°는 8, 30°는 5, 35°는 3, 40°는 0 필요. 45°는 아래 손가락이 바닥에 닿음
+TILTS = (20.0, -20.0, 30.0, -30.0, 35.0, -35.0, 40.0, -40.0)
+TILT_TIP_AHEAD = 0.0     # 기울이면 손가락 끝은 잡는 선에서 멈춤(5mm 더 가면 35°부터 바닥에 닿음)
+FLOOR_GAP = 3.0          # 손가락·몸통 어느 곳도 작업대(바닥) + 3mm 아래로 안 감
+TILT_SCORE = 80.0        # 점수 −|기울기|/80: 수직 clear > 기울임(40°: −0.5) > 밀어 넣기
 
 
 @dataclass
@@ -68,6 +78,7 @@ class Grasp:
     conf: float = 0.0
     source: str = "A"
     reason: str = ""
+    tilt: float = 0.0            # 물건 긴 축 둘레 기울기(도). +면 +닫는 방향(yaw) 손가락이 위, 몸통은 반대쪽으로 기움
 
 
 def table_z_at(table, x, y) -> float:
@@ -105,6 +116,33 @@ def width_at(xy: np.ndarray, center: np.ndarray, closing: np.ndarray, along: np.
     return hi - lo
 
 
+OCCLUDE_TOL = 3.0    # 손가락 여유 5 − 2. 제 폭보다 이만큼 넘게 좁게 보이면 가려진 쪽 손가락이 물건 가장자리 2mm 안(11-24)
+OCCLUDE_LEVEL = 50   # 제 폭 = 몸 길이 방향 폭의 중앙값. 85%로 했더니 마스크가 끝에서 번진 캔(11-24 펩시 63)을 가려짐으로 봄.
+                     # 절반 넘게 가려지면 중앙값도 좁아지므로 종류별 min_width로 받친다
+PROFILE_STEP = 5.0
+
+
+def hidden_slices(s: np.ndarray, w: np.ndarray, slope: float = 0.0, tol: float = OCCLUDE_TOL):
+    """긴 방향 위치 s의 폭 w → (가려진 자리 bool, 제 폭 함수). 누운 원통의 폭은 일정(캔)하거나
+    모양대로 고르게 변한다(컵 slope). 기울기를 뺀 폭의 중앙값을 제 폭으로 보고, 그보다 tol 넘게
+    좁은 자리를 가려짐으로 본다(절반 미만이 가려지거나 번져도 안 끌려감)."""
+    s, w = np.asarray(s, float), np.asarray(w, float)
+    ok = np.isfinite(w)
+    if ok.sum() < 3:
+        return np.zeros(len(w), bool), None
+    level = float(np.percentile(w[ok] - slope * s[ok], OCCLUDE_LEVEL))
+    expect = lambda v: level + slope * v  # noqa: E731
+    return np.where(ok, w < expect(s) - tol, False), expect
+
+
+def width_trend(xy: np.ndarray, a: np.ndarray, b: np.ndarray, a0: float, a1: float, mid_b: float,
+                slope: float = 0.0):
+    """긴 방향 PROFILE_STEP마다 폭(양 끝 10mm 뺌, 둥근 모서리) → 제 폭 함수(위치 → mm) 또는 None."""
+    s = np.arange(a0 + 10.0, a1 - 10.0 + 1e-6, PROFILE_STEP)
+    w = np.array([width_at(xy, a * v + b * mid_b, b, a, PROFILE_STEP) for v in s])
+    return hidden_slices(s, w, slope)[1]
+
+
 def analytic_candidates(det: int, cls: str, xy: np.ndarray, table_z: float, spec: GripperSpec,
                         conf: float = 1.0) -> List[Grasp]:
     shape = SHAPES[cls]
@@ -112,13 +150,16 @@ def analytic_candidates(det: int, cls: str, xy: np.ndarray, table_z: float, spec
     pa, pb = xy @ a, xy @ b
     (a0, a1), (b0, b1) = _extent(pa), _extent(pb)
     length = a1 - a0
+    slope = 0.0
     if shape.narrow_end_bottom:            # 좁은 끝 = 바닥: 양 끝 15% 지점 폭 비교
         mid_b = (b0 + b1) / 2
         w_lo = width_at(xy, a * (a0 + 0.15 * length) + b * mid_b, b, a, 10.0)
         w_hi = width_at(xy, a * (a0 + 0.85 * length) + b * mid_b, b, a, 10.0)
         s = a0 + shape.grasp_frac * length if w_lo <= w_hi else a1 - shape.grasp_frac * length
+        slope = shape.taper if w_lo <= w_hi else -shape.taper
     else:
         s = a0 + shape.grasp_frac * length
+    trend = width_trend(xy, a, b, a0, a1, (b0 + b1) / 2, slope)
     z = table_z + shape.radius
     out = []
     for off in OFFSETS:
@@ -134,14 +175,77 @@ def analytic_candidates(det: int, cls: str, xy: np.ndarray, table_z: float, spec
             w = width_at(xy, ctr, closing, along, spec.finger_width)
             if not np.isfinite(w):
                 continue
+            # 비스듬히 닫으면 원통 폭이 1/cos만큼 넓게 보인다 → 직각 폭으로 바꿔 추세와 비교
+            expect = max(trend(p_axis) if trend else 0.0, shape.min_width)
+            hidden = w * math.cos(t) < expect - OCCLUDE_TOL
             rel = xy - ctr                 # 닫는 선 위 물건 가운데로 중심을 맞춤
             sel = np.abs(rel @ along) <= spec.finger_width / 2
             lo, hi = _extent(rel[sel] @ closing)
             ctr = ctr + closing * (lo + hi) / 2
             yaw = math.degrees(math.atan2(closing[1], closing[0])) % 180.0
-            out.append(Grasp(det, cls, np.array([ctr[0], ctr[1], z]), yaw, w + 2 * spec.margin,
-                             axis_off=off, ang_off=ang, conf=conf))
+            g = Grasp(det, cls, np.array([ctr[0], ctr[1], z]), yaw, w + 2 * spec.margin,
+                      axis_off=off, ang_off=ang, conf=conf)
+            if hidden:                   # 보이는 폭이 실제보다 좁다 → 손가락이 물건 위에 부딪힘
+                out.append(replace(g, reason=f"가려짐(보이는 폭 {w * math.cos(t):.0f} < 제 폭 {expect:.0f}mm)"))
+                continue
+            out.append(g)
+            if ang == 0.0:               # 누운 원통 단면은 원 → 축 둘레로 기울여도 폭은 같다
+                out += [replace(g, center=g.center.copy(), tilt=t) for t in TILTS]
     return out
+
+
+def tool_axes(yaw: float, tilt: float):
+    """→ (c3 닫는 방향, a3 손가락이 가리키는 방향, along 물건 긴 방향). 기울기 0이면 a3 = 아래."""
+    y, t = math.radians(yaw), math.radians(tilt)
+    ch = np.array([math.cos(y), math.sin(y), 0.0])
+    z = np.array([0.0, 0.0, 1.0])
+    c3 = math.cos(t) * ch + math.sin(t) * z
+    a3 = math.sin(t) * ch - math.cos(t) * z
+    return c3, a3, np.array([-math.sin(y), math.cos(y), 0.0])
+
+
+def gripper_boxes(g: Grasp, spec: GripperSpec):
+    """손가락 2개 + 몸통 상자: (가운데, 축 3개(행: c3, along, a3), 반폭 3개)."""
+    c3, a3, along = tool_axes(g.yaw, g.tilt)
+    axes = np.stack([c3, along, a3])
+    ahead = TIP_BELOW if g.tilt == 0.0 else TILT_TIP_AHEAD
+    base = np.asarray(g.center, float) + a3 * ahead           # 두 손가락 끝 가운데
+    out = []
+    for side in (1.0, -1.0):
+        tip = base + side * c3 * (g.open_w / 2 + spec.finger_thick / 2)
+        out.append((tip - a3 * spec.finger_len / 2, axes,
+                    np.array([spec.finger_thick / 2, spec.finger_width / 2, spec.finger_len / 2])))
+    palm = base - a3 * spec.finger_len
+    out.append((palm - a3 * spec.body_len / 2, axes,
+                np.array([g.open_w / 2 + spec.finger_thick, spec.body_width / 2, spec.body_len / 2])))
+    return out
+
+
+def box_corners(box) -> np.ndarray:
+    c, axes, half = box
+    return np.array([c + (axes.T @ (half * s)) for s in
+                     np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], float)])
+
+
+def in_box(pts: np.ndarray, box) -> np.ndarray:
+    c, axes, half = box
+    return np.all(np.abs((pts - c) @ axes.T) <= half, axis=1)
+
+
+def check_tilted(g: Grasp, pts: np.ndarray, owner: np.ndarray, spec: GripperSpec, table_z: float) -> Grasp:
+    """기울인 후보: 손가락·몸통 상자가 바닥 + 3 위이고, 상자 안에 다른 것(벽·물건)의 점이 없어야 함. 밀어 넣기 없음."""
+    if g.open_w > spec.max_open:
+        return replace(g, reason=f"벌림 폭 초과({g.open_w:.0f} > {spec.max_open:.0f}mm)")
+    boxes = gripper_boxes(g, spec)
+    if min(box_corners(b)[:, 2].min() for b in boxes) < table_z + FLOOR_GAP:
+        return replace(g, reason="기울이면 아래 손가락이 바닥에 닿음")
+    other = pts[(owner != g.det) & (pts[:, 2] > table_z + FLOOR_GAP)]
+    if any(np.any(in_box(other, b)) for b in boxes[:2]):
+        return replace(g, reason="기울여도 손가락 자리에 벽/물체")
+    if np.any(in_box(other, boxes[2])):
+        return replace(g, reason="기울이면 그리퍼 몸통이 걸림")
+    score = 2.0 - abs(g.tilt) / TILT_SCORE - abs(g.axis_off) / 40.0 + 0.2 * g.conf
+    return replace(g, state="clear", clearance=0.0, score=score)
 
 
 def _box_select(pts_xy: np.ndarray, center: np.ndarray, u: np.ndarray, half_u: float, half_v: float) -> np.ndarray:
@@ -153,6 +257,8 @@ def _box_select(pts_xy: np.ndarray, center: np.ndarray, u: np.ndarray, half_u: f
 def check(g: Grasp, pts: np.ndarray, owner: np.ndarray, footprints: Dict[int, np.ndarray],
           spec: GripperSpec, table_z: float) -> Grasp:
     """pts (N,3) 뎁스 점, owner (N,) 검출 번호 또는 -1. 등급을 매긴 복사본(state 비면 reason에 이유)."""
+    if g.tilt != 0.0:
+        return check_tilted(g, pts, owner, spec, table_z)
     if g.open_w > spec.max_open:
         return replace(g, reason=f"벌림 폭 초과({g.open_w:.0f} > {spec.max_open:.0f}mm)")
     t = math.radians(g.yaw)
@@ -200,6 +306,22 @@ def _touches_edge(mask: np.ndarray) -> bool:
     return bool(mask[:EDGE].any() or mask[-EDGE:].any() or mask[:, :EDGE].any() or mask[:, -EDGE:].any())
 
 
+DUP_INSIDE = 0.5     # 마스크가 다른(더 큰) 마스크 안에 이만큼 넘게 들어 있으면 같은 물건을 한 번 더 찾은 것
+
+
+def drop_duplicates(dets: Sequence[Detection], inside: float = DUP_INSIDE) -> List[Detection]:
+    """한 물건의 일부를 따로 찾은 검출(예: 11-24 종이컵 입구)을 버린다. 큰 마스크를 남긴다.
+    모델의 상자 NMS는 작은 상자가 큰 상자 안에 있으면 IoU가 낮아 둘 다 남긴다."""
+    area = [int(d.mask.sum()) for d in dets]
+    order = sorted(range(len(dets)), key=lambda i: -area[i])
+    kept: List[int] = []
+    for i in order:
+        if area[i] == 0 or any(np.count_nonzero(dets[i].mask & dets[k].mask) > inside * area[i] for k in kept):
+            continue
+        kept.append(i)
+    return [dets[i] for i in sorted(kept)]
+
+
 def plan(dets: Sequence[Detection], depth: np.ndarray, K: np.ndarray, T_cam: np.ndarray, table,
          spec: GripperSpec, candidates=None) -> Tuple[List[Grasp], List[Tuple[int, str]]]:
     """검출마다 가장 좋은 잡기 하나, 점수 높은 순. candidates(det, cls, xy, table_z, spec, conf) 바꿔 끼우기 가능."""
@@ -236,14 +358,15 @@ def plan(dets: Sequence[Detection], depth: np.ndarray, K: np.ndarray, T_cam: np.
         # 걸림 확인에는 작업대보다 높은 점만, 물건 주변(LOCAL_R)만 필요하다(11-19: 전체 점이면 6개에 37초)
         near = (pts[:, 2] > centers_z[i] + 3.0) & (
             np.linalg.norm(pts[:, :2] - footprints[i].mean(axis=0), axis=1) < LOCAL_R)
-        graded = [check(g, pts[near], owner[near], footprints, spec, centers_z[i])
+        graded = [g if g.reason else check(g, pts[near], owner[near], footprints, spec, centers_z[i])
                   for g in gen(i, d.cls, footprints[i], centers_z[i], spec, d.conf)]
         ok = [g for g in graded if g.state]
         if ok:
             grasps.append(max(ok, key=lambda g: g.score))
         else:
+            hid = [g.reason for g in graded if g.reason.startswith("가려짐")]   # 다른 걸 먼저 집으면 풀림 → 먼저 알림
             why = Counter(g.reason for g in graded).most_common(1)
-            rejected.append((i, why[0][0] if why else "후보 없음"))
+            rejected.append((i, hid[0] if hid else why[0][0] if why else "후보 없음"))
     grasps.sort(key=lambda g: -g.score)
     return grasps, rejected
 

@@ -178,6 +178,18 @@ def check_mode(real: bool, gripper) -> None:
         raise ValueError("--real(잡는 높이까지 하강)은 진짜 그리퍼가 있을 때만: 지금은 가짜 그리퍼")
 
 
+def tool_T(p, rz: float, yaw: float, tilt: float, c: PickConfig) -> np.ndarray:
+    """손가락 끝 가운데 p(베이스, +air)에 기울인 도구를 두는 플랜지 T. 플랜지 x = 닫는 방향(rz 쪽), z = 손가락 방향.
+    rz가 yaw에서 180° 뒤집혔으면 플랜지 기준 기울기 부호도 뒤집는다(손가락 방향 a3는 그대로)."""
+    t = tilt if math.cos(math.radians(rz - yaw)) > 0 else -tilt
+    x, a3, _ = gp.tool_axes(rz, t)
+    R = np.column_stack([x, np.cross(a3, x), a3])
+    T = np.eye(4)
+    T[:3, :3] = R
+    T[:3, 3] = np.asarray(p, float) + [0.0, 0.0, c.air] - R @ [c.tip_offset[0], c.tip_offset[1], c.tool_len]
+    return T
+
+
 def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: PickConfig, object_top: float,
                   mount=None, q6_home: float = HOME_Q6):
     """→ (단계들, 범위 문제). object_top = 장면에서 가장 높은 물건 윗면(베이스 z)."""
@@ -192,8 +204,16 @@ def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: Pick
         return hm.pose_to_T(pos, ori)
 
     x, y, z = g.center
-    pre, down, lift = tip(x, y, z + c.approach, rz_g), tip(x, y, z, rz_g), tip(x, y, transit, rz_g)
+    tilt = getattr(g, "tilt", 0.0)
+    if tilt == 0.0:
+        pre, down, lift = tip(x, y, z + c.approach, rz_g), tip(x, y, z, rz_g), tip(x, y, transit, rz_g)
+    else:                                # 기울여 잡기: 손가락 방향으로 들어가 잡고, 같은 기울기로 위로
+        _, a3, _ = gp.tool_axes(g.yaw, tilt)
+        p = np.array([x, y, z])
+        pre, down = tool_T(p - a3 * c.approach, rz_g, g.yaw, tilt, c), tool_T(p, rz_g, g.yaw, tilt, c)
+        lift = tool_T(np.array([x, y, transit]), rz_g, g.yaw, tilt, c)
     above, drop = tip(b.point[0], b.point[1], transit, b.rz), tip(*b.point, b.rz)
+    open_w = g.open_w + (c.open_extra if tilt == 0.0 else 0.0)   # 기울이면 더 벌리면 벽 쪽 손가락이 벽에 닿음
 
     def go(a, t, label):
         return Step("move", hm.interpolate(a, t, 0.0, hc.STEP_MM, hc.STEP_DEG) or [t], label=label)
@@ -219,7 +239,7 @@ def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: Pick
             prev = w
         return Step("move", poses, label=label)
 
-    steps = [go(home_T, pre, "접근"), Step("open", [], g.open_w + c.open_extra, "벌리기"),
+    steps = [go(home_T, pre, "접근"), Step("open", [], open_w, "벌리기"),
              go(pre, down, "하강"), Step("close", [], FORCE.get(g.cls, "strong"), "닫기"),
              go(down, lift, "상승"), around(lift, above, f"{g.cls} 통 위로"), go(above, drop, "통 안으로"),
              Step("open", [], gp.GripperSpec().max_open, "놓기"), go(drop, above, "통 위로")]
@@ -310,7 +330,8 @@ def main():
         top = float(max(tops)) if tops else -math.inf
         print(f"검출 {len(dets)}개, 잡기 {len(grasps)}개, 가장 높은 물건 윗면 z {top:.0f}")
         for n, g in enumerate(grasps, 1):
-            print(f"  {n}. {g.cls:<14} {g.state:<5} 점수 {g.score:.2f} → {g.cls} 통")
+            tilt = f" 기울임 {g.tilt:+.0f}°" if g.tilt else ""
+            print(f"  {n}. {g.cls:<14} {g.state:<5}{tilt} 점수 {g.score:.2f} → {g.cls} 통")
         for i, why in rejected:
             print(f"  x {dets[i].cls}: {why}")
         return gv.draw_grasps(img, dets, grasps, rejected, cam.K, T_cam, spec), grasps, top
@@ -386,7 +407,7 @@ def main():
             if problems:
                 print("갈 수 없음:", "; ".join(problems[:3]))
                 continue
-            print(f"1번 {g.cls}({g.state}) 집어서 {g.cls} 통으로. Esc로 언제든 정지.")
+            print(f"1번 {g.cls}({g.state}{f', 기울임 {g.tilt:+.0f}°' if g.tilt else ''}) 집어서 {g.cls} 통으로. Esc로 언제든 정지.")
             check = None
             for s in steps:
                 print(f"  - {s.label}")
@@ -400,7 +421,7 @@ def main():
                     check = look_in_bin(s.arg)
             cp.write_log(log_path, {"time": datetime.now().isoformat(timespec="seconds"), "cls": g.cls,
                                     "state": g.state, "center": g.center.tolist(), "yaw": g.yaw,
-                                    "air": c.air, "gripper": gripper.log[-3:], "check": check})
+                                    "tilt": g.tilt, "air": c.air, "gripper": gripper.log[-3:], "check": check})
             time.sleep(hc.SETTLE_SEC)
             view, grasps, top = shoot()
     except (hc.Abort, KeyboardInterrupt) as exc:

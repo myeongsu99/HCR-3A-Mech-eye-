@@ -5,7 +5,8 @@
   저장된 촬영(image.png + depth.npy 폴더, 홈에서 찍은 것):
       .\\.venv\\Scripts\\python.exe spike/vision/grasp_view.py --from spike/vision/output/coco_20261119_201653 --q6 27.43
   옵션: --model <best.pt>  --conf 0.5
-결과: spike/vision/output/grasp_<시각>/view.png, grasps.json
+결과: spike/vision/output/grasp_<시각>/view.png, grasps.json(찍은 자세 포함), image.png, depth.npy
+      → 그 폴더를 --from 으로 주면 --q6 없이 PC에서 다시 계산
 """
 import argparse
 import json
@@ -22,7 +23,7 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path[:0] = [HERE, os.path.join(REPO, "spike", "point"), os.path.join(REPO, "spike", "calib"), REPO]
 import grasp_plan as gp  # noqa: E402
 
-MODEL = os.path.join(HERE, "runs", "full_v1", "weights", "best.pt")
+MODEL = os.path.join(HERE, "runs", "full_v2", "weights", "best.pt")   # 11-24: 캔·컵·페트병(v1은 병을 캔으로 봄)
 K_TEXTURE = np.array([[1809.73, 0, 637.53], [0, 1810.08, 535.47], [0, 0, 1]])   # 이 카메라 2D 내부 파라미터
 COLORS = {"can": (0, 200, 255), "paper_cup": (80, 255, 80), "plastic_bottle": (255, 160, 0)}
 
@@ -33,7 +34,14 @@ def project(p, K, T_cam):
 
 
 def finger_polygons_px(g, K, T_cam, spec):
-    """두 손가락 발자국(잡는 높이)을 화면 다각형 2개 (4, 2)로."""
+    """두 손가락 발자국(잡는 높이)을 화면 다각형 2개 (4, 2)로. 기울여 잡기는 손가락 끝면."""
+    if getattr(g, "tilt", 0.0):
+        import grasp_plan as gp
+        out = []
+        for c, axes, half in gp.gripper_boxes(g, spec)[:2]:
+            face = [c + axes.T @ (half * [du, dv, 1.0]) for du, dv in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            out.append(np.array([project(p, K, T_cam) for p in face]))
+        return out
     t = math.radians(g.yaw)
     c = np.array([math.cos(t), math.sin(t)])
     a = np.array([-c[1], c[0]])
@@ -59,7 +67,7 @@ def draw_grasps(img, dets, grasps, rejected, K, T_cam, spec):
             cv2.polylines(vis, [p.astype(np.int32)], True, color, 4)
         cu, cv_ = project(g.center, K, T_cam)
         cv2.circle(vis, (int(cu), int(cv_)), 7, color, -1)
-        cv2.putText(vis, f"{n} {g.cls} {g.state}", (int(cu) + 12, int(cv_) - 12),
+        cv2.putText(vis, f"{n} {g.cls} {g.state}" + (f" tilt {g.tilt:+.0f}" if getattr(g, "tilt", 0.0) else ""), (int(cu) + 12, int(cv_) - 12),
                     cv2.FONT_HERSHEY_SIMPLEX, 1.0, color, 3)
     for i, _ in rejected:
         v, u = np.nonzero(dets[i].mask)
@@ -85,7 +93,7 @@ def detect(img, model_path, conf):
         if m.shape != img.shape[:2]:
             m = cv2.resize(m.astype(np.uint8), (img.shape[1], img.shape[0])) > 0
         dets.append(gp.Detection(r.names[int(k)], float(c), m))
-    return dets
+    return gp.drop_duplicates(dets)
 
 
 def camera_T(pose_pos, pose_ori, q6):
@@ -106,12 +114,17 @@ def main():
     import find_objects as fo
 
     if args.src:
-        if args.q6 is None:
-            raise SystemExit("--from에는 --q6가 필요합니다(카메라 XY가 6축 각도에 따라 달라짐)")
         img = cv2.imread(os.path.join(args.src, "image.png"))
         depth = np.load(os.path.join(args.src, "depth.npy"))
-        pos, ori = cp.load_home(cp.HOME_PATH)
-        T_cam, K = camera_T(pos, ori, args.q6), K_TEXTURE
+        saved = os.path.join(args.src, "grasps.json")       # 11-24부터 grasp_view가 찍은 자세를 같이 저장
+        pose = json.load(open(saved, encoding="utf-8")).get("pose") if os.path.exists(saved) else None
+        if pose and args.q6 is None:
+            pos, ori, q6 = pose["position"], pose["orientation"], pose["q6"]
+        elif args.q6 is not None:
+            (pos, ori), q6 = cp.load_home(cp.HOME_PATH), args.q6
+        else:
+            raise SystemExit("--from에는 --q6가 필요합니다(카메라 XY가 6축 각도에 따라 달라짐)")
+        T_cam, K = camera_T(pos, ori, q6), K_TEXTURE
     else:
         import hand_eye_collect as hc
         cam = cp.RGBDCamera()
@@ -119,7 +132,8 @@ def main():
         try:
             s = session.status()
             img, depth = cam.capture_rgbd()
-            T_cam, K = camera_T(s.position, s.orientation, s.joint[5]), cam.K
+            pos, ori, q6 = list(s.position), list(s.orientation), float(s.joint[5])
+            T_cam, K = camera_T(pos, ori, q6), cam.K
         finally:
             session.shutdown()
             session.close()
@@ -142,9 +156,13 @@ def main():
     out = os.path.join(HERE, "output", "grasp_" + time.strftime("%Y%m%d_%H%M%S"))
     os.makedirs(out, exist_ok=True)
     cv2.imwrite(os.path.join(out, "view.png"), draw_grasps(img, dets, grasps, rejected, K, T_cam, spec))
+    if not args.src:                                         # 나중에 --from 으로 PC에서 다시 돌릴 수 있게
+        cv2.imwrite(os.path.join(out, "image.png"), img)
+        np.save(os.path.join(out, "depth.npy"), depth)
     with open(os.path.join(out, "grasps.json"), "w", encoding="utf-8") as f:
-        json.dump({"grasps": [{"cls": g.cls, "state": g.state, "score": g.score, "center": g.center.tolist(),
-                               "yaw": g.yaw, "open_w": g.open_w} for g in grasps],
+        json.dump({"pose": {"position": list(pos), "orientation": list(ori), "q6": q6},
+                   "grasps": [{"cls": g.cls, "state": g.state, "score": g.score, "center": g.center.tolist(),
+                               "yaw": g.yaw, "open_w": g.open_w, "tilt": g.tilt} for g in grasps],
                    "rejected": [{"cls": dets[i].cls, "reason": r} for i, r in rejected]}, f, ensure_ascii=False, indent=1)
     print("저장:", out)
 
