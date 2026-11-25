@@ -15,7 +15,9 @@ DH = ((0.0, math.pi / 2, 139.6), (-201.0, 0.0, 0.0), (-281.5, 0.0, 0.0),
 HOME_JOINT = [6.7873, -62.0631, -63.1912, -144.7374, 89.9983, 27.4338]
 ELBOW_MARGIN = 5.0          # |3축| 이 안이면 팔 펴짐(특이점). 11-25: −9.5°까지 감
 J3_LIMIT = 160.0            # 사양서: J3 ±160°
-MAX_JOINT_STEP = 30.0       # safety.py 관절 이동 한 번 제한
+MAX_JOINT_STEP = 30.0       # safety.py 관절 이동(move_joint) 한 번 제한
+LINEAR_JOINT_STEP = 90.0    # 직선 경로 한 걸음(≤80mm) 사이 관절 변화 한계: 해가 뒤집히는 것(약 180°)을 잡는다.
+                            # 11-25 실물: 병 통 수평 이동 65mm 한 걸음에 3축 36° 바뀌어도 문제없이 감
 ROT_WEIGHT = 100.0          # 역기구학 오차에서 회전 1 rad = 100 mm로 침
 
 
@@ -72,8 +74,10 @@ def ik(T: np.ndarray, q_near: Sequence[float], tol_mm: float = 0.5) -> Optional[
     return q
 
 
-def check_poses(poses: Sequence[np.ndarray], q_start: Sequence[float]) -> Tuple[List[str], List[np.ndarray]]:
-    """자세마다 이전 해에서 이어 풀어 문제를 모은다. 반환 (문제 문구, 풀린 관절 해)."""
+def check_poses(poses: Sequence[np.ndarray], q_start: Sequence[float],
+                max_step: float = MAX_JOINT_STEP) -> Tuple[List[str], List[np.ndarray]]:
+    """자세마다 이전 해에서 이어 풀어 문제를 모은다. 반환 (문제 문구, 풀린 관절 해).
+    max_step: 이웃 자세 사이 관절 변화 한계(관절 이동은 MAX_JOINT_STEP, 직선 경로는 LINEAR_JOINT_STEP)."""
     problems, sols = [], []
     q_prev = np.array(q_start, float)
     for k, T in enumerate(poses, 1):
@@ -88,7 +92,7 @@ def check_poses(poses: Sequence[np.ndarray], q_start: Sequence[float]) -> Tuple[
             problems.append(f"{k}번째 자세: 3축 범위 밖({q[2]:.1f}°)")
         jump = np.abs(q - q_prev)
         j = int(np.argmax(jump))
-        if jump[j] > MAX_JOINT_STEP:
+        if jump[j] > max_step:
             problems.append(f"{k}번째 자세: 관절 {j + 1}축 {jump[j]:.0f}° 한 번에 움직임")
         sols.append(q)
         q_prev = q

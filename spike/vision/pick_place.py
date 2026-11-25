@@ -29,12 +29,14 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-sys.path[:0] = [HERE, os.path.join(REPO, "spike", "point"), os.path.join(REPO, "spike", "calib"), REPO]
+sys.path[:0] = [HERE, os.path.join(REPO, "spike", "point"), os.path.join(REPO, "spike", "calib"),
+                os.path.join(REPO, "spike", "gui"), REPO]
 import click_point as cp  # noqa: E402
 import grasp_plan as gp  # noqa: E402
 import gripper as gr  # noqa: E402
 import handeye_math as hm  # noqa: E402
 import hand_eye_collect as hc  # noqa: E402
+import kin  # noqa: E402
 import pointing as pt  # noqa: E402
 
 BINS_PATH = os.path.join(HERE, "bins.json")
@@ -68,34 +70,36 @@ class Bin:
     rz: float
 
 
-DEFAULT_BINS: Dict[str, Bin] = {    # 11-20 권장 배치: 담는 통(spike/bins, 안쪽 160 × 160, 높이 100)의 가운데.
-                                     # 카메라 화면(x 150–485, y −277–121)과 집는 통(가운데 (326, −83), +5.6°) 밖, 반경 200–440 안.
+DEFAULT_BINS: Dict[str, Bin] = {    # 11-25 배치(작업대 82 × 75, 베이스가 왼쪽 12·뒤 2.5cm): 담는 통(안쪽 160 × 160,
+                                     # 높이 100)의 가운데. 캔·컵은 오른쪽, 병은 집는 통 앞 반경 550(놓는 높이에서만 닿음).
                                      # 놓는 점 = 통 윗면 90 + 45(잡은 물건이 손가락 끝 아래로 약 28mm 매달림)
-    "can": Bin(np.array([170.0, -360.0, 135.0]), -110.65),
-    "paper_cup": Bin(np.array([320.0, 230.0, 135.0]), -110.65),
-    "plastic_bottle": Bin(np.array([140.0, 230.0, 135.0]), -110.65),
+    "can": Bin(np.array([240.0, -360.0, 135.0]), -110.65),
+    "paper_cup": Bin(np.array([80.0, -280.0, 135.0]), -110.65),
+    "plastic_bottle": Bin(np.array([548.4, -41.4, 135.0]), -110.65),
 }
 FORCE = {"can": "strong", "plastic_bottle": "strong", "paper_cup": "gentle"}
 AROUND_MARGIN = 40.0                 # 이동 경로는 베이스에서 MIN_REACH + 이만큼 밖으로(직선이 가까우면 둘레로)
 # 11-25 실측(reach_test.py, 도구 수직): 플랜지 z 365에서 반경 약 460, z 265에서 560까지 감(570 거부, 3축 −10°).
-# → 반경 SAFE_MAX_REACH(440) 밖은 플랜지 z FAR_Z_MAX 이하에서만, FAR_REACH까지. 먼 통은 안쪽 NEAR_R에서 내려간 뒤 수평으로.
+# 닿는지는 CAD 치수 역기구학(spike/gui/kin.py)으로 판단. 먼 통(반경 SAFE_MAX_REACH 밖)은 경로 모양만 정한다:
+# 플랜지 z FAR_Z_MAX 이하로, 안쪽 NEAR_R에서 내려간 뒤 수평으로.
 FAR_Z_MAX = 265.0
-FAR_REACH = 555.0
 NEAR_R = 420.0
 
 
-def reach_limit(z: float) -> float:
-    return FAR_REACH if z <= FAR_Z_MAX + 1e-6 else hc.SAFE_MAX_REACH
-
-
-def path_problems(poses, home) -> List[str]:
-    """click_point.check_path와 같되 반경 한계가 높이에 따라 다름(reach_limit)."""
-    for T in poses:
-        p = T[:3, 3]
-        problems = pt.check_pointing(p, cp.Z_FLOOR, hc.MIN_REACH, reach_limit(p[2]), home, cp.MAX_TRAVEL)
-        if problems:
-            return problems
-    return []
+def path_problems(poses, home, q_start=kin.HOME_JOINT, labels=None) -> List[str]:
+    """최소 반경·높이 하한·홈에서 거리(click_point와 같은 규칙) + 역기구학(닿는지·팔 펴짐·관절 점프).
+    poses는 한 사이클의 이동 자세를 순서대로(관절 해를 이어서 푼다). labels가 있으면 문구 앞에 붙인다."""
+    labels = labels or [""] * len(poses)
+    problems = []
+    for T, lab in zip(poses, labels):
+        for p in pt.check_pointing(T[:3, 3], cp.Z_FLOOR, hc.MIN_REACH, math.inf, home, cp.MAX_TRAVEL):
+            problems.append(f"{lab}: {p}" if lab else p)
+            break
+    kin_problems, _ = kin.check_poses(poses, q_start, kin.LINEAR_JOINT_STEP)
+    for p in kin_problems:
+        k = int(p.split("번째", 1)[0]) - 1
+        problems.append(f"{labels[k]}: {p}" if labels[k] else p)
+    return problems
 
 
 def outside_bins(grasps, bins: Dict[str, "Bin"], half: float):
@@ -295,11 +299,9 @@ def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: Pick
         steps += [to_chk,Step("check", [], g.cls, "확인"), around(chk, home_T, "홈으로")]
     else:
         steps.append(around(above, home_T, "홈으로"))
-    problems = []
-    for s in steps:
-        if s.kind == "move":
-            problems += [f"{s.label}: {p}" for p in path_problems(s.poses, list(home_pos))]
-    return steps, problems
+    poses = [T for s in steps if s.kind == "move" for T in s.poses]
+    labels = [s.label for s in steps if s.kind == "move" for _ in s.poses]
+    return steps, path_problems(poses, list(home_pos), labels=labels)
 
 
 def main():

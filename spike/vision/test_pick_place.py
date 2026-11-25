@@ -155,7 +155,13 @@ class FarBinTests(unittest.TestCase):
 
     def test_too_far_bin_reported(self):
         _, problems = self.seq(0.0, pp.Bin(np.array([598.0, -45.0, 135.0]), -110.65))
-        self.assertTrue(any("555" in p for p in problems), problems)
+        self.assertTrue(any("닿지 않음" in p for p in problems), problems)
+
+    def test_unreachable_check_pose_reported(self):
+        """11-25 실물: 캔 통 (240, −360) 확인 높이 560(플랜지 z 447)은 컨트롤러가 거부 → 계획 단계에서 걸러야 함."""
+        bins = dict(pp.DEFAULT_BINS, can=pp.Bin(np.array([240.0, -360.0, 135.0]), -110.65))
+        _, problems = pp.pick_sequence(CAN, HOME_T, bins, cfg(check_height=560.0, air=100.0), object_top=60.0)
+        self.assertTrue(any("닿지 않음" in p for p in problems), problems)
 
     def test_near_bins_unchanged(self):
         steps, problems = pp.pick_sequence(CAN, HOME_T, pp.DEFAULT_BINS, cfg(air=100.0), object_top=40.0)
@@ -295,10 +301,10 @@ class CheckPoseTests(unittest.TestCase):
             self.assertAlmostEqual(pp.estimate_q6(hm.pose_to_T(pos, ori), HOME_T, pp.HOME_Q6, 1), q6, delta=2.0)
 
     def test_camera_centered_over_bin_at_check_height(self):
-        """카메라 광축이 통 바닥 가운데를 지나고, 카메라는 통 바닥에서 check_height 위(반경이 되는 통)."""
+        """카메라 광축이 통 바닥 가운데를 지나고, 카메라는 통 바닥에서 check_height 위(반경이 되는 통).
+        11-25 컵 통 (80, −280)은 플랜지가 최소 반경(240)에 걸려 잘리므로 뺐다."""
         c = cfg()
-        for cls in ("can", "paper_cup"):
-            b = pp.DEFAULT_BINS[cls]
+        for cls, b in (("can", pp.DEFAULT_BINS["can"]), ("11-20 can", pp.Bin(np.array([170.0, -360.0, 135.0]), -110.65))):
             C = camera_at(pp.check_pose(b, HOME_T, c))
             t = (c.bin_floor - C[2, 3]) / C[2, 2]
             hit = C[:3, 3] + t * C[:3, 2]
