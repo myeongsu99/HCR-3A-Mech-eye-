@@ -1,0 +1,39 @@
+{
+ "q_cad": [
+  0.0,
+  -90.0214,
+  0.0523,
+  -90.021,
+  -0.0404,
+  0.0
+ ],
+ "psi_deg": 90.0204,
+ "residual_mm": 0.0851,
+ "mesh_size_mm": 9.0,
+ "parts": {
+  "link0": [
+   "HCR3A_BASE_ASSY_R1"
+  ],
+  "link1": [
+   "HCR3A_J1_ASSY_R1"
+  ],
+  "link2": [
+   "HCR3A_J2_ASSY_R1",
+   "HCR3A_J3_ASSY_R1"
+  ],
+  "link3": [
+   "HCR3A_ARM_ASSY_R1",
+   "HCR3A_J4_ASSY_R1"
+  ],
+  "link4": [
+   "HCR3A_J5_ASSY_R1"
+  ],
+  "link5": [
+   "HCR3A_J6_ASSY_R1"
+  ],
+  "link6": [
+   "HCR3A_TOOL_IO_ASSY_R1"
+  ]
+ },
+ "source": "Body HCR3A R00 3D.stp"
+}
