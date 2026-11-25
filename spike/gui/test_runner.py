@@ -194,6 +194,27 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(s.moves), 0)
         self.assertTrue(self.r.resume()[0])
 
+    def test_estop_flag_is_set_before_stop_is_sent(self):
+        """긴급정지: 정지 명령이 나가는 순간 이미 잠금 상태 → 그 뒤 사이클 쪽 이동은 막힘."""
+        self.r, s, _ = make([shot([])], {})
+        seen = []
+        real_stop = s.stop
+        s.stop = lambda: (seen.append(self.r.snapshot()["latched"]), real_stop())
+        self.r.estop()
+        self.assertEqual(seen, [True])
+
+    def test_guarded_session_refuses_moves_after_estop(self):
+        """확인을 지난 직후 긴급정지가 눌린 경우: 이동은 잠금 안에서 깃발을 다시 보고 보내지 않는다."""
+        self.r, s, _ = make([shot([])], {})
+        self.r.estop()
+        g = self.r.guarded
+        with self.assertRaises(rn._Stopped):
+            g.move_linear([250.0, -115.0, 390.0], ORI)
+        with self.assertRaises(rn._Stopped):
+            g.move_joint(kin.HOME_JOINT)
+        self.assertEqual(s.moves, [])
+        self.assertIs(self.r.mover.session, g)                     # 사이클 이동은 이 통로로만
+
     def test_snapshot_has_frames_and_position(self):
         self.r, s, _ = make([shot([])], {})
         snap = self.r.snapshot()

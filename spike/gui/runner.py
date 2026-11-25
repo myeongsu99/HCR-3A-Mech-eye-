@@ -36,6 +36,29 @@ class _Stopped(Exception):
     """사람이 정지/긴급정지 → 사이클 스레드가 조용히 빠진다."""
 
 
+class _GuardedSession:
+    """사이클 쪽 이동 명령 통로: 러너 잠금 안에서 정지 깃발을 보고 보낸다(대기열에 넣기만 해 잠금은 아주 짧다).
+    긴급정지는 같은 잠금 안에서 깃발을 먼저 세우고 정지를 보내므로, 깃발 뒤에 나가는 이동이 없다."""
+
+    def __init__(self, runner, session):
+        self._runner, self._session = runner, session
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+    def _send(self, fn, *args):
+        with self._runner._lock:
+            if self._runner._stop_kind is not None:
+                raise _Stopped()
+            fn(*args)
+
+    def move_linear(self, position, orientation):
+        self._send(self._session.move_linear, position, orientation)
+
+    def move_joint(self, target):
+        self._send(self._session.move_joint, target)
+
+
 class Runner:
     def __init__(self, cell_factory, session, wait_sec: float = WAIT_SEC):
         self.session = session
@@ -54,7 +77,8 @@ class Runner:
         self._bad = []
         self._images = {}
         self._img_n = 0
-        self.mover = hc.Mover(session, stop_requested=lambda: self._stop_kind is not None)
+        self.guarded = _GuardedSession(self, session)
+        self.mover = hc.Mover(self.guarded, stop_requested=lambda: self._stop_kind is not None)
 
     # ---------- 기록·상태 ----------
     def log(self, text: str) -> None:
@@ -96,7 +120,7 @@ class Runner:
                 return False, f"지금은 시작할 수 없음({self._state})"
             if not self.cell.at_home():
                 return False, "홈으로 먼저 옮기세요"
-            return self._launch(self._run_loop, "실행", "시작")
+        return self._launch(self._run_loop, "시작", ("준비",))
 
     def pause(self, reason: str = "사람이 정지"):
         with self._lock:
@@ -119,21 +143,21 @@ class Runner:
                 gap = math.dist(self.session.status().position, nxt[:3, 3])
                 if gap > RESUME_MAX_MM:
                     return False, f"멈춘 자리에서 다음 목표까지 {gap:.0f}mm — 홈으로 옮기세요"
-            return self._launch(self._run_resume, "실행", "계속")
+        return self._launch(self._run_resume, "계속", ("일시정지",))
 
     def go_home(self):
         with self._lock:
             if self._latched or self._state not in ("준비", "일시정지"):
                 return False, f"지금은 홈으로 갈 수 없음({self._state})"
-            return self._launch(self._run_home, "실행", "홈으로 이동 중")
+        return self._launch(self._run_home, "홈으로 이동 중", ("준비", "일시정지"))
 
     def estop(self):
-        self.session.stop()                         # 잠금·스레드보다 먼저
-        with self._lock:
+        with self._lock:                            # 깃발 먼저(이동 통로가 같은 잠금으로 확인), 그다음 바로 정지
             self._latched = True
             self._stop_kind = "estop"
             self._set("긴급정지", "긴급정지 버튼 — 해제 전에는 움직이지 않음")
             self._wake.set()
+        self.session.stop()
         self.log("긴급정지")
         return True, "긴급정지"
 
@@ -151,17 +175,21 @@ class Runner:
         if w is not None:
             w.join(timeout)
 
-    def _launch(self, fn, state, reason):
+    def _launch(self, fn, reason, allowed):
+        """앞 사이클 스레드가 끝나길 잠금 밖에서 기다린 뒤(그 스레드도 끝날 때 잠금이 필요), 잠금 안에서 다시 확인하고 시작."""
         w = self._worker
         if w is not None and w.is_alive():
             w.join(2.0)
             if w.is_alive():
                 return False, "앞 동작이 아직 끝나지 않음"
-        self._stop_kind = None
-        self._wake.clear()
-        self._set(state, reason)
-        self._worker = threading.Thread(target=self._worker_main, args=(fn,), daemon=True)
-        self._worker.start()
+        with self._lock:
+            if self._latched or self._state not in allowed:
+                return False, f"지금은 할 수 없음({self._state})"
+            self._stop_kind = None
+            self._wake.clear()
+            self._set("실행", reason)
+            self._worker = threading.Thread(target=self._worker_main, args=(fn,), daemon=True)
+            self._worker.start()
         return True, reason
 
     # ---------- 사이클 스레드 ----------
@@ -296,7 +324,7 @@ class Runner:
             self.log(f"홈: 직선 안 됨({problems[0]}) → 관절 이동")
             for q in gh.joint_steps(s.joint, kin.HOME_JOINT):
                 self._check()
-                gh.move_joint_wait(self.session, q)
+                gh.move_joint_wait(self.guarded, q)
             s = self.session.status()
             steps = hm.interpolate(hm.pose_to_T(s.position, s.orientation), self.cell.home_T, 0.0,
                                    hc.STEP_MM, hc.STEP_DEG)
