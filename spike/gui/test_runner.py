@@ -1,0 +1,193 @@
+"""실행: .\\.venv\\Scripts\\python.exe -m unittest discover -s spike/gui -t spike/gui -p "test_runner.py"
+
+반복 사이클 상태 기계: 시작·일시정지·계속·긴급정지·연결 끊김. 가짜 세션(sim.FakeSession)과 가짜 사이클 부품을 쓴다.
+"""
+import os
+import sys
+import threading
+import time
+import unittest
+from types import SimpleNamespace
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path[:0] = [HERE, os.path.join(REPO, "spike", "vision"), os.path.join(REPO, "spike", "point"),
+                os.path.join(REPO, "spike", "calib")]
+import handeye_math as hm  # noqa: E402
+import kin  # noqa: E402
+import pick_place as pp  # noqa: E402
+import runner as rn  # noqa: E402
+import sim  # noqa: E402
+
+ORI = sim.HOME_ORI
+HOME_T = hm.pose_to_T(sim.HOME_POS, ORI)
+
+
+def pose(x, y, z):
+    return hm.pose_to_T([x, y, z], ORI)
+
+
+def wait_for(cond, timeout=10.0):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class FakeCell:
+    """shots: 차례로 돌려줄 Shot(마지막 것을 계속). plans: 물건 종류 → (단계, 문제)."""
+
+    def __init__(self, shots, plans, air=100.0):
+        self.shots, self.plans = list(shots), plans
+        self.c = SimpleNamespace(air=air)
+        self.bins = {"can": SimpleNamespace(point=np.array([240.0, -360.0, 135.0]))}
+        self.home = (sim.HOME_POS, ORI)
+        self.home_T = HOME_T
+        self.gripper = SimpleNamespace(open=lambda w: None, close=lambda f: None)
+        self.shoot_count = 0
+        self.session = None
+
+    def at_home(self):
+        return np.linalg.norm(np.array(self.session.status().position) - sim.HOME_POS) <= 2.0
+
+    def shoot(self):
+        self.shoot_count += 1
+        return self.shots[0] if len(self.shots) == 1 else self.shots.pop(0)
+
+    def plan(self, g, top):
+        return self.plans[g.cls]
+
+    def look_in_bin(self, cls):
+        return {"verdict": "missing", "vis": np.zeros((4, 4, 3), np.uint8)}
+
+
+def grasp(cls, x=300.0, y=-80.0):
+    return SimpleNamespace(cls=cls, center=np.array([x, y, 20.0]), state="clear", tilt=0.0, score=1.0)
+
+
+def shot(objs):
+    return pp.Shot(view=np.zeros((4, 4, 3), np.uint8), grasps=[grasp(c, x, y) for c, x, y in objs], top=40.0,
+                   objects=[(c, np.array([x, y])) for c, x, y in objs])
+
+
+def move(*pts):
+    return pp.Step("move", [pose(*p) for p in pts], label="이동")
+
+
+CYCLE = [move((260, -110, 380), (290, -100, 370)), pp.Step("open", [], 80.0, "벌리기"),
+         move((260, -110, 380), tuple(sim.HOME_POS))]
+
+
+def make(shots, plans, joint=None, move_time=0.05, air=100.0):
+    s = sim.FakeSession(joint=joint, move_time=move_time)
+    cell = FakeCell(shots, plans, air)
+    cell.session = s
+    r = rn.Runner(lambda log: cell, s, wait_sec=0.05)
+    return r, s, cell
+
+
+class RunnerTests(unittest.TestCase):
+    def tearDown(self):
+        if hasattr(self, "r"):
+            self.r.estop()
+            self.r.join(5.0)
+
+    def test_start_requires_home(self):
+        self.r, s, _ = make([shot([])], {})
+        s.place([300.0, -100.0, 380.0])
+        ok, msg = self.r.start()
+        self.assertFalse(ok)
+        self.assertIn("홈으로 먼저", msg)
+        self.assertEqual(self.r.snapshot()["state"], "준비")
+
+    def test_runs_cycle_and_waits_for_removal(self):
+        self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
+        self.assertTrue(self.r.start()[0])
+        self.assertTrue(wait_for(lambda: "치워" in self.r.snapshot()["reason"]))
+        self.assertEqual(self.r.snapshot()["state"], "대기")
+        self.assertGreaterEqual(len(s.moves), 4)
+        n = len(s.moves)
+        cell.shots = [shot([])]                                     # 사람이 치움
+        self.assertTrue(wait_for(lambda: "집을 물건 없음" in self.r.snapshot()["reason"]))
+        self.assertEqual(len(s.moves), n)                          # 치운 뒤 새 사이클 없음(물건 없음)
+
+    def test_pause_stops_and_resume_continues_from_next_target(self):
+        pts = [(250, -115, 390), (270, -110, 385), (290, -105, 380), (310, -100, 375), (330, -95, 370)]
+        self.r, s, _ = make([shot([("can", 300, -80)])], {"can": ([move(*pts)], [])}, move_time=0.3)
+        s.on_move = lambda n, p: n == 3 and threading.Thread(target=self.r.pause).start()
+        self.r.start()
+        self.assertTrue(wait_for(lambda: self.r.snapshot()["state"] == "일시정지"))
+        self.assertIn("사람", self.r.snapshot()["reason"])
+        sent = len(s.moves)
+        self.assertEqual(sent, 3)
+        s.on_move = None
+        self.assertTrue(self.r.resume()[0])
+        self.assertTrue(wait_for(lambda: self.r.snapshot()["state"] == "대기"))
+        after = [tuple(np.round(p, 1)) for p in s.moves[sent:]]
+        self.assertNotIn((250.0, -115.0, 390.0), after)
+        self.assertNotIn((270.0, -110.0, 385.0), after)
+        self.assertIn((330.0, -95.0, 370.0), after)
+        self.assertEqual(after[0], (290.0, -105.0, 380.0))         # 못 간 3번째 목표부터
+
+    def test_estop_from_other_thread_blocks_moves(self):
+        pts = [(250, -115, 390), (270, -110, 385), (290, -105, 380)]
+        self.r, s, _ = make([shot([("can", 300, -80)])], {"can": ([move(*pts)], [])}, move_time=0.5)
+        s.on_move = lambda n, p: n == 1 and threading.Thread(target=self.r.estop).start()
+        self.r.start()
+        self.assertTrue(wait_for(lambda: self.r.snapshot()["state"] == "긴급정지"))
+        self.assertGreaterEqual(s.stop_calls, 1)
+        n = len(s.moves)
+        time.sleep(0.5)
+        self.assertEqual(len(s.moves), n)
+        for cmd in (self.r.start, self.r.resume, self.r.go_home):
+            self.assertFalse(cmd()[0])
+        self.assertTrue(self.r.reset()[0])
+        self.assertEqual(self.r.snapshot()["state"], "일시정지")
+        self.assertEqual(len(s.moves), n)
+
+    def test_rejection_pauses_with_reason(self):
+        self.r, s, _ = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
+        s.fail_next("move_linear 거부: The motion with given parameters is not runnable, there might be singular points")
+        self.r.start()
+        self.assertTrue(wait_for(lambda: self.r.snapshot()["state"] == "일시정지"))
+        self.assertIn("거부", self.r.snapshot()["reason"])
+
+    def test_link_loss_pauses_and_never_auto_resumes(self):
+        pts = [(250, -115, 390), (270, -110, 385), (290, -105, 380)]
+        self.r, s, _ = make([shot([("can", 300, -80)])], {"can": ([move(*pts)], [])}, move_time=0.3)
+        s.on_move = lambda n, p: n == 1 and s.set_warning("정지되지 않았을 수 있음, 펜던트 비상정지 사용")
+        self.r.start()
+        self.assertTrue(wait_for(lambda: self.r.snapshot()["state"] == "일시정지"))
+        self.assertIn("펜던트", self.r.snapshot()["reason"])
+        s.on_move = None
+        s.set_warning(None)
+        n = len(s.moves)
+        time.sleep(1.0)
+        self.assertEqual(len(s.moves), n)
+        self.assertEqual(self.r.snapshot()["state"], "일시정지")
+
+    def test_unreachable_plan_skips_object(self):
+        bad = ([move((152.2, -326.5, 447.3))], ["확인 자세로: 12번째 자세 (152, -326, 447): 닿지 않음"])
+        self.r, s, _ = make([shot([("can", 300, -80), ("paper_cup", 340, -60)])], {"can": bad, "paper_cup": (CYCLE, [])})
+        self.r.start()
+        self.assertTrue(wait_for(lambda: "치워" in self.r.snapshot()["reason"]))
+        snap = self.r.snapshot()
+        self.assertEqual(snap["target"]["cls"], "paper_cup")
+        self.assertTrue(any("닿지 않음" in line for line in snap["log"]))
+
+    def test_snapshot_has_frames_and_position(self):
+        self.r, s, _ = make([shot([])], {})
+        snap = self.r.snapshot()
+        self.assertEqual(len(snap["frames"]), 7)
+        F = np.array(snap["frames"][-1]).reshape(4, 4)
+        self.assertLess(np.linalg.norm(F[:3, 3] - snap["position"]), 1.0)
+        self.assertLess(snap["home_mm"], 1.0)
+        self.assertEqual(snap["mode"], "공중 연습")
+
+
+if __name__ == "__main__":
+    unittest.main()

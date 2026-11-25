@@ -1,0 +1,329 @@
+"""버튼 화면의 반복 사이클 상태 기계(로봇 이동은 사이클 스레드 하나에서만).
+
+상태: 연결 안 됨 / 준비 / 실행 / 대기 / 일시정지 / 긴급정지
+- 시작(준비, 홈에서만) → 무한 반복: 홈에서 찍기 → 잡을 물건 계획 + 역기구학 검사 → 사이클 → (공중 연습) 치울 때까지 대기 → …
+- 정지 = 그 자리에서 일시정지(바로 정지 명령, 남은 경로 기억) → 계속 = 못 간 목표부터 이어서
+- 긴급정지 = 부른 스레드에서 바로 정지 명령 + 잠금(해제 전엔 어떤 이동도 안 보냄) → 해제하면 일시정지
+- 컨트롤러 거부·연결 경고·완료 확인 실패 → 일시정지(이유 표시), 저절로 다시 움직이지 않음
+이 화면은 안전 장치가 아니다. 비상 시 펜던트 비상정지.
+"""
+import math
+import os
+import sys
+import threading
+import time
+import traceback
+from collections import deque
+from typing import Optional
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path[:0] = [HERE, os.path.join(REPO, "spike", "vision"), os.path.join(REPO, "spike", "point"),
+                os.path.join(REPO, "spike", "calib")]
+import hand_eye_collect as hc  # noqa: E402
+import handeye_math as hm  # noqa: E402
+import kin  # noqa: E402
+import pick_place as pp  # noqa: E402
+
+WAIT_SEC = 2.0
+NAMES = {"can": "캔", "paper_cup": "종이컵", "plastic_bottle": "페트병"}
+RESUME_MAX_MM = 120.0       # 멈춘 자리와 다음 목표가 이보다 멀면(펜던트로 옮김 등) 계속하지 않음
+
+
+class _Stopped(Exception):
+    """사람이 정지/긴급정지 → 사이클 스레드가 조용히 빠진다."""
+
+
+class Runner:
+    def __init__(self, cell_factory, session, wait_sec: float = WAIT_SEC):
+        self.session = session
+        self.wait_sec = wait_sec
+        self._lock = threading.RLock()
+        self._logs = deque(maxlen=50)
+        self.cell = cell_factory(self.log)
+        self._state = "준비" if session.status() is not None else "연결 안 됨"
+        self._reason = ""
+        self._stop_kind: Optional[str] = None       # None | "pause" | "estop"
+        self._latched = False
+        self._wake = threading.Event()
+        self._worker: Optional[threading.Thread] = None
+        self._pending = None                        # {"g", "steps", "i", "j"}
+        self._target = None
+        self._bad = []
+        self._images = {}
+        self._img_n = 0
+        self.mover = hc.Mover(session, stop_requested=lambda: self._stop_kind is not None)
+
+    # ---------- 기록·상태 ----------
+    def log(self, text: str) -> None:
+        with self._lock:
+            self._logs.append(time.strftime("%H:%M:%S ") + str(text))
+
+    def _set(self, state: str, reason: str = "") -> None:
+        with self._lock:
+            self._state, self._reason = state, reason
+
+    def _put_image(self, name: str, img) -> None:
+        if img is None:
+            return
+        with self._lock:
+            self._img_n += 1
+            self._images[name] = (self._img_n, img)
+
+    def image(self, name: str) -> Optional[bytes]:
+        import cv2
+        with self._lock:
+            item = self._images.get(name)
+        if item is None:
+            return None
+        ok, buf = cv2.imencode(".jpg", item[1], [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return buf.tobytes() if ok else None
+
+    # ---------- 버튼 명령(어느 스레드에서나) ----------
+    def start(self):
+        with self._lock:
+            if self._latched:
+                return False, "긴급정지 해제 먼저"
+            if self._state != "준비":
+                return False, f"지금은 시작할 수 없음({self._state})"
+            if not self.cell.at_home():
+                return False, "홈으로 먼저 옮기세요"
+            return self._launch(self._run_loop, "실행", "시작")
+
+    def pause(self, reason: str = "사람이 정지"):
+        with self._lock:
+            if self._state not in ("실행", "대기"):
+                return False, f"지금은 정지할 것이 없음({self._state})"
+            self._stop_kind = "pause"
+            self._set("일시정지", reason)
+            self._wake.set()
+        self.session.stop()
+        self.log(f"일시정지: {reason}")
+        return True, "일시정지"
+
+    def resume(self):
+        with self._lock:
+            if self._latched or self._state != "일시정지":
+                return False, f"지금은 계속할 수 없음({self._state})"
+            p = self._pending
+            if p is not None and p["i"] < len(p["steps"]) and p["steps"][p["i"]].kind == "move":
+                nxt = p["steps"][p["i"]].poses[min(p["j"], len(p["steps"][p["i"]].poses) - 1)]
+                gap = math.dist(self.session.status().position, nxt[:3, 3])
+                if gap > RESUME_MAX_MM:
+                    return False, f"멈춘 자리에서 다음 목표까지 {gap:.0f}mm — 홈으로 옮기세요"
+            return self._launch(self._run_resume, "실행", "계속")
+
+    def go_home(self):
+        with self._lock:
+            if self._latched or self._state not in ("준비", "일시정지"):
+                return False, f"지금은 홈으로 갈 수 없음({self._state})"
+            return self._launch(self._run_home, "실행", "홈으로 이동 중")
+
+    def estop(self):
+        self.session.stop()                         # 잠금·스레드보다 먼저
+        with self._lock:
+            self._latched = True
+            self._stop_kind = "estop"
+            self._set("긴급정지", "긴급정지 버튼 — 해제 전에는 움직이지 않음")
+            self._wake.set()
+        self.log("긴급정지")
+        return True, "긴급정지"
+
+    def reset(self):
+        with self._lock:
+            if self._state != "긴급정지":
+                return False, "긴급정지 상태가 아님"
+            self._latched = False
+            self._set("일시정지", "긴급정지 해제 — 홈으로 또는 계속을 누르세요")
+        self.log("긴급정지 해제")
+        return True, "해제"
+
+    def join(self, timeout: float = None) -> None:
+        w = self._worker
+        if w is not None:
+            w.join(timeout)
+
+    def _launch(self, fn, state, reason):
+        w = self._worker
+        if w is not None and w.is_alive():
+            w.join(2.0)
+            if w.is_alive():
+                return False, "앞 동작이 아직 끝나지 않음"
+        self._stop_kind = None
+        self._wake.clear()
+        self._set(state, reason)
+        self._worker = threading.Thread(target=self._worker_main, args=(fn,), daemon=True)
+        self._worker.start()
+        return True, reason
+
+    # ---------- 사이클 스레드 ----------
+    def _worker_main(self, fn) -> None:
+        try:
+            fn()
+        except _Stopped:
+            pass
+        except hc.Abort as exc:
+            with self._lock:
+                human = self._stop_kind is not None
+                if not human:
+                    self._set("일시정지", str(exc))
+            if not human:
+                self.log(f"일시정지: {exc}")
+        except Exception as exc:                    # 카메라·모델 오류 등
+            self.log("오류: " + "".join(traceback.format_exception_only(type(exc), exc)).strip())
+            with self._lock:
+                if self._stop_kind is None:
+                    self._set("일시정지", f"오류: {exc}")
+
+    def _check(self) -> None:
+        if self._stop_kind is not None:
+            raise _Stopped()
+        w = self.session.view().warnings
+        if w:
+            raise hc.Abort(w[0])
+
+    def _sleep(self, sec: float) -> None:
+        self._wake.wait(sec)
+        self._check()
+
+    def _kin_problems(self, steps):
+        poses = [T for s in steps if s.kind == "move" for T in s.poses]
+        problems, _ = kin.check_poses(poses, self.session.status().joint, kin.LINEAR_JOINT_STEP)
+        bad = []
+        for p in problems:
+            k = int(p.split("번째", 1)[0]) - 1
+            bad.append(poses[k][:3, 3].tolist())
+        return problems, bad
+
+    def _run_loop(self) -> None:
+        while True:
+            self._check()
+            self._set("실행", "찍는 중")
+            shot = self.cell.shoot()
+            self._put_image("home", shot.view)
+            chosen = None
+            for g in shot.grasps:
+                steps, problems = self.cell.plan(g, shot.top)
+                bad = []
+                if not problems:
+                    problems, bad = self._kin_problems(steps)
+                if problems:
+                    self.log(f"{NAMES.get(g.cls, g.cls)}: 갈 수 없어 건너뜀 — {problems[0]}")
+                    with self._lock:
+                        self._bad = bad
+                    continue
+                chosen = (g, steps)
+                break
+            if chosen is None:
+                with self._lock:
+                    self._target = None
+                self._set("대기", "집을 물건 없음 — 물건을 놓으면 다시 시작")
+                self._sleep(self.wait_sec)
+                continue
+            g, steps = chosen
+            with self._lock:
+                self._bad = []
+                self._pending = {"g": g, "steps": steps, "i": 0, "j": 0}
+            self.log(f"{NAMES.get(g.cls, g.cls)} 집어서 {NAMES.get(g.cls, g.cls)} 통으로")
+            self._execute()
+            self._after_cycle(g)
+
+    def _execute(self) -> None:
+        p = self._pending
+        g, steps = p["g"], p["steps"]
+        with self._lock:
+            self._target = {"cls": g.cls, "center": np.asarray(g.center, float).tolist()}
+        while p["i"] < len(steps):
+            s = steps[p["i"]]
+            self._set("실행", f"{NAMES.get(g.cls, g.cls)}: {s.label}")
+            if s.kind == "move":
+                while p["j"] < len(s.poses):
+                    self._check()
+                    self.mover.move(*hm.T_to_pose(s.poses[p["j"]]))
+                    p["j"] += 1
+            else:
+                self._check()
+                if s.kind == "open":
+                    self.cell.gripper.open(s.arg)
+                elif s.kind == "close":
+                    self.cell.gripper.close(s.arg)
+                elif s.kind == "check":
+                    r = self.cell.look_in_bin(s.arg)
+                    self._put_image("check", r.get("vis"))
+            p["i"] += 1
+            p["j"] = 0
+
+    def _after_cycle(self, g) -> None:
+        with self._lock:
+            self._pending = None
+        if self.cell.c.air <= 0:                   # 실제 모드: 물건이 옮겨졌으니 바로 다음
+            return
+        name = NAMES.get(g.cls, g.cls)
+        self._set("대기", f"{name}를 치워 주세요(공중 연습)")
+        while True:
+            self._sleep(self.wait_sec)
+            shot = self.cell.shoot()
+            self._put_image("home", shot.view)
+            if pp.removed(shot, g.cls, np.asarray(g.center)[:2]):
+                self.log(f"{name} 치움 확인")
+                return
+
+    def _run_resume(self) -> None:
+        p = self._pending
+        if p is not None:
+            self._execute()
+            self._after_cycle(p["g"])
+        self._run_loop()
+
+    def _run_home(self) -> None:
+        import go_home as gh
+        with self._lock:
+            self._pending = None
+            self._target = None
+        s = self.session.status()
+        start = hm.pose_to_T(s.position, s.orientation)
+        steps = hm.interpolate(start, self.cell.home_T, 0.0, hc.STEP_MM, hc.STEP_DEG)
+        problems, _ = kin.check_poses(steps, s.joint, kin.LINEAR_JOINT_STEP)
+        if problems:                                # 직선이 안 되면 관절로(한 번에 20° 이하) 뒤 직선 마무리
+            self.log(f"홈: 직선 안 됨({problems[0]}) → 관절 이동")
+            for q in gh.joint_steps(s.joint, kin.HOME_JOINT):
+                self._check()
+                gh.move_joint_wait(self.session, q)
+            s = self.session.status()
+            steps = hm.interpolate(hm.pose_to_T(s.position, s.orientation), self.cell.home_T, 0.0,
+                                   hc.STEP_MM, hc.STEP_DEG)
+        for T in steps:
+            self._check()
+            self.mover.move(*hm.T_to_pose(T))
+        self._set("준비", "홈 도착")
+        self.log("홈 도착")
+
+    # ---------- 화면용 ----------
+    def snapshot(self) -> dict:
+        s = self.session.status()
+        view = self.session.view()
+        with self._lock:
+            p = self._pending
+            path = []
+            if p is not None:
+                for k in range(p["i"], len(p["steps"])):
+                    st = p["steps"][k]
+                    if st.kind == "move":
+                        path += [T[:3, 3].tolist() for T in st.poses[(p["j"] if k == p["i"] else 0):]]
+            snap = {"state": self._state, "reason": self._reason, "latched": self._latched,
+                    "mode": "공중 연습" if self.cell.c.air > 0 else "실제",
+                    "connected": s is not None, "warnings": list(view.warnings),
+                    "target": self._target, "path": path, "bad": list(self._bad),
+                    "log": list(self._logs), "images": {k: v[0] for k, v in self._images.items()},
+                    "bins": {k: np.asarray(b.point, float).tolist() for k, b in self.cell.bins.items()}}
+        if s is not None:
+            snap.update(servo=bool(getattr(s, "servo_on", True)), speed=getattr(s, "speed", None),
+                        position=list(map(float, s.position)), orientation=list(map(float, s.orientation)),
+                        joint=list(map(float, s.joint)),
+                        home_mm=float(math.dist(s.position, self.cell.home[0])),
+                        frames=[F.flatten().tolist() for F in kin.link_frames(s.joint)])
+        else:
+            snap.update(servo=False, speed=None, position=None, orientation=None, joint=None, home_mm=None, frames=[])
+        return snap
