@@ -55,6 +55,59 @@ def plan(start_T, home, target_xy, air_z, drop_z, max_reach):
     return segs
 
 
+def probe_plan(start_T, home, target_xy, z, r_start, r_max, step):
+    """한계 재기: 목표 방향 반경 r_start(높이 z)까지 보간 → 거기서 step씩 r_max까지 바깥으로 한 번씩.
+    반환 (시작까지 [T...], 바깥 [T...]). 방향은 홈 그대로(도구 똑바로 아래)."""
+    home_T = hm.pose_to_T(*home)
+    a = math.atan2(target_xy[1], target_xy[0])
+
+    def at(r):
+        T = home_T.copy()
+        T[:3, 3] = [r * math.cos(a), r * math.sin(a), z]
+        return T
+    to_start = hm.interpolate(start_T, at(r_start), 0.0, hc.STEP_MM, hc.STEP_DEG)
+    n = int(round((r_max - r_start) / step))
+    return to_start, [at(r_start + step * k) for k in range(1, n + 1)]
+
+
+def run_probe(args, session, home, log):
+    """거부될 때까지 바깥으로. 거부되면 그 자리에 멈추고(마지막 성공 자세) 반경을 기록."""
+    to_start, out = probe_plan(hm.pose_to_T(session.status().position, session.status().orientation), home,
+                               args.target, args.probe_z, args.probe_from, args.max_reach, args.probe_step)
+    probs = sorted({q for T in to_start for q in pt.check_pointing(
+        T[:3, 3], cp.Z_FLOOR, hc.MIN_REACH, args.max_reach, list(home[0]), MAX_TRAVEL)})
+    print(f"한계 재기: 높이 z {args.probe_z:.0f}, 반경 {args.probe_from:.0f}까지 {len(to_start)}번 이동 → "
+          f"{args.probe_step:.0f}mm씩 최대 {args.max_reach:.0f}까지 {len(out)}번" + (f"  문제: {'; '.join(probs)}" if probs else ""))
+    if probs:
+        print("범위 밖이 있어 움직이지 않습니다.")
+        return
+    if not args.go:
+        print("읽기만 했습니다. 움직이려면 --go")
+        return
+    print(f"이동 시작(속도 {args.speed * 100:.0f}%). 이상하면 비상정지.")
+    mover = hc.Mover(session)
+    for T in to_start:
+        mover.move(*hm.T_to_pose(T))
+    best = args.probe_from
+    for T in out:
+        try:
+            mover.move(*hm.T_to_pose(T))
+        except hc.Abort as exc:
+            log["probe_error"] = str(exc)
+            print(f"  거부: {exc}")
+            break
+        best = math.hypot(T[0, 3], T[1, 3])
+    time.sleep(hc.SETTLE_SEC)
+    st = session.status()
+    log["probe_max_radius"] = best
+    log["stops"].append({"name": "한계", "position": [round(v, 2) for v in st.position],
+                         "orientation": [round(v, 2) for v in st.orientation],
+                         "joint": [round(v, 2) for v in st.joint]})
+    print(f"한계: 반경 {best:.0f}mm (z {args.probe_z:.0f})  플랜지 {[round(v, 1) for v in st.position]}  "
+          f"관절 {[round(v, 1) for v in st.joint]}")
+    print("지금 자리에 멈춰 있습니다. go_home.py로 홈에 돌아가세요.")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="192.168.10.100")
@@ -63,6 +116,10 @@ def main():
     ap.add_argument("--air-z", type=float, default=365.0, help="플랜지 높이(공중 연습 놓는 자리)")
     ap.add_argument("--drop-z", type=float, default=265.0, help="플랜지 높이(실제 놓는 자리)")
     ap.add_argument("--max-reach", type=float, default=570.0, help="이 시험에서만 허용하는 플랜지 반경")
+    ap.add_argument("--probe", action="store_true", help="목표 방향으로 1cm씩 밀어 반경 한계 재기")
+    ap.add_argument("--probe-z", type=float, default=265.0)
+    ap.add_argument("--probe-from", type=float, default=420.0)
+    ap.add_argument("--probe-step", type=float, default=10.0)
     ap.add_argument("--go", action="store_true")
     args = ap.parse_args()
     home = cp.load_home(cp.HOME_PATH)
@@ -75,6 +132,9 @@ def main():
         s = session.status()
         if math.dist(s.position, home[0]) > cp.AT_HOME_MM:
             print(f"홈이 아닙니다(홈까지 {math.dist(s.position, home[0]):.0f}mm). go_home.py로 먼저 옮기세요.")
+            return
+        if args.probe:
+            run_probe(args, session, home, log)
             return
         segs = plan(hm.pose_to_T(s.position, s.orientation), home, args.target, args.air_z, args.drop_z,
                     args.max_reach)

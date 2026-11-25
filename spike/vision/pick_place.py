@@ -56,8 +56,8 @@ class PickConfig:
     air: float = 0.0                 # 공중 연습: 홈 말고 모든 손가락 끝 높이에 더함
     tip_offset: Sequence[float] = (0.0, 0.0)   # 손가락 가운데가 플랜지 축에서 벗어난 정도(플랜지 좌표)
     check_drop: bool = True          # 놓은 뒤 확인 자세에서 한 장 찍어 통 안을 본다
-    check_height: float = 560.0      # 확인 자세: 카메라 → 담는 통 바닥. 480이면 통 위 테두리(100mm 더 가까움) 모서리가
-                                     # 화면 밖 → 560(테두리 460, 바닥 560: 450–600 뎁스 범위 안)
+    check_height: float = 500.0      # 확인 자세: 카메라 → 담는 통 바닥(플랜지 z 약 387). 11-25 실물: 560(플랜지 z 447)은
+                                     # 캔 통 (152, −326)에서 거부, z 390은 세 방향 모두 감. 바닥은 다 보이고 테두리 귀퉁이는 조금 잘림
     bin_floor: float = -10.0         # 담는 통 안쪽 바닥 베이스 z(작업대 −12 + 바닥 2)
     bin_half: float = 80.0           # 담는 통 안쪽 반폭(160 × 160, 베이스 x·y에 나란히 놓음)
 
@@ -77,6 +77,32 @@ DEFAULT_BINS: Dict[str, Bin] = {    # 11-20 권장 배치: 담는 통(spike/bins
 }
 FORCE = {"can": "strong", "plastic_bottle": "strong", "paper_cup": "gentle"}
 AROUND_MARGIN = 40.0                 # 이동 경로는 베이스에서 MIN_REACH + 이만큼 밖으로(직선이 가까우면 둘레로)
+# 11-25 실측(reach_test.py, 도구 수직): 플랜지 z 365에서 반경 약 460, z 265에서 560까지 감(570 거부, 3축 −10°).
+# → 반경 SAFE_MAX_REACH(440) 밖은 플랜지 z FAR_Z_MAX 이하에서만, FAR_REACH까지. 먼 통은 안쪽 NEAR_R에서 내려간 뒤 수평으로.
+FAR_Z_MAX = 265.0
+FAR_REACH = 555.0
+NEAR_R = 420.0
+
+
+def reach_limit(z: float) -> float:
+    return FAR_REACH if z <= FAR_Z_MAX + 1e-6 else hc.SAFE_MAX_REACH
+
+
+def path_problems(poses, home) -> List[str]:
+    """click_point.check_path와 같되 반경 한계가 높이에 따라 다름(reach_limit)."""
+    for T in poses:
+        p = T[:3, 3]
+        problems = pt.check_pointing(p, cp.Z_FLOOR, hc.MIN_REACH, reach_limit(p[2]), home, cp.MAX_TRAVEL)
+        if problems:
+            return problems
+    return []
+
+
+def outside_bins(grasps, bins: Dict[str, "Bin"], half: float):
+    """잡을 점이 담는 통 자리(가운데 ± half, 베이스 xy) 안이면 뺀다. 홈 사진에 걸린 통 안 물건을 또 집지 않게."""
+    return [g for g in grasps
+            if not any(abs(g.center[0] - b.point[0]) <= half and abs(g.center[1] - b.point[1]) <= half
+                       for b in bins.values())]
 
 
 @dataclass
@@ -136,7 +162,8 @@ def estimate_q6(T: np.ndarray, home_T: np.ndarray, q6_home: float, sign: int) ->
     return q6_home + sign * (_wrap(estimate_j1(T) - estimate_j1(home_T)) - _wrap(rz(T) - rz(home_T)))
 
 
-def check_pose(b: Bin, home_T: np.ndarray, c: PickConfig, mount=None, q6_home: float = HOME_Q6) -> np.ndarray:
+def check_pose(b: Bin, home_T: np.ndarray, c: PickConfig, mount=None, q6_home: float = HOME_Q6,
+               r_max: float = None) -> np.ndarray:
     """확인 자세(플랜지 T): 카메라 광축이 통 바닥 가운데를 지나고 카메라가 통 바닥에서 check_height 위.
     카메라는 플랜지 축에서 약 100mm 옆이라 플랜지를 그만큼 비켜 둔다. 방향은 홈과 같다.
     베이스에 너무 가깝거나 멀면 반경을 범위 안으로 잘라 둔다(가운데에서 조금 벗어나도 통은 화면 안)."""
@@ -151,7 +178,7 @@ def check_pose(b: Bin, home_T: np.ndarray, c: PickConfig, mount=None, q6_home: f
         T[:2, 3] += target - hit[:2]
         T[2, 3] += cam_z - C[2, 3]
     r = float(np.hypot(*T[:2, 3]))
-    r_ok = min(max(r, hc.MIN_REACH + AROUND_MARGIN), hc.SAFE_MAX_REACH - 10.0)
+    r_ok = min(max(r, hc.MIN_REACH + AROUND_MARGIN), hc.SAFE_MAX_REACH - 10.0 if r_max is None else r_max)
     T[:2, 3] *= r_ok / r
     return T
 
@@ -213,6 +240,13 @@ def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: Pick
         pre, down = tool_T(p - a3 * c.approach, rz_g, g.yaw, tilt, c), tool_T(p, rz_g, g.yaw, tilt, c)
         lift = tool_T(np.array([x, y, transit]), rz_g, g.yaw, tilt, c)
     above, drop = tip(b.point[0], b.point[1], transit, b.rz), tip(*b.point, b.rz)
+    far = float(np.hypot(*drop[:2, 3])) > hc.SAFE_MAX_REACH
+    if far:                              # 먼 통: 위(공중)로는 못 감 → 안쪽에서 놓는 높이로 내려간 뒤 수평으로
+        drop[2, 3] = min(drop[2, 3], FAR_Z_MAX)          # 공중 연습이어도 여기선 놓는 높이(80mm 막대면 끝이 50mm 더 위)
+        scale = NEAR_R / float(np.hypot(*drop[:2, 3]))
+        above[:2, 3] = drop[:2, 3] * scale
+        near = drop.copy()
+        near[:2, 3] = above[:2, 3]
     open_w = g.open_w + (c.open_extra if tilt == 0.0 else 0.0)   # 기울이면 더 벌리면 벽 쪽 손가락이 벽에 닿음
 
     def go(a, t, label):
@@ -239,19 +273,32 @@ def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: Pick
             prev = w
         return Step("move", poses, label=label)
 
+    def via(a, m, t, label):
+        return Step("move", go(a, m, label).poses + go(m, t, label).poses, label=label)
+
+    into = via(above, near, drop, "통 안으로") if far else go(above, drop, "통 안으로")
+    out = via(drop, near, above, "통 위로") if far else go(drop, above, "통 위로")
     steps = [go(home_T, pre, "접근"), Step("open", [], open_w, "벌리기"),
              go(pre, down, "하강"), Step("close", [], FORCE.get(g.cls, "strong"), "닫기"),
-             go(down, lift, "상승"), around(lift, above, f"{g.cls} 통 위로"), go(above, drop, "통 안으로"),
-             Step("open", [], gp.GripperSpec().max_open, "놓기"), go(drop, above, "통 위로")]
+             go(down, lift, "상승"), around(lift, above, f"{g.cls} 통 위로"), into,
+             Step("open", [], gp.GripperSpec().max_open, "놓기"), out]
     if c.check_drop:
-        chk = check_pose(b, home_T, c, mount, q6_home)
-        steps += [around(above, chk, "확인 자세로"), Step("check", [], g.cls, "확인"), around(chk, home_T, "홈으로")]
+        if far:                          # 먼 통: 플랜지는 반경 NEAR_R 안(카메라가 바깥쪽이라 통 바닥은 보임)
+            chk = check_pose(b, home_T, c, mount, q6_home, r_max=NEAR_R)
+        else:
+            chk = check_pose(b, home_T, c, mount, q6_home)
+        # 통 위(반경이 크면 팔이 거의 펴짐)에서 비스듬히 오르면 범위 밖을 지남(11-25 캔 통) → 같은 높이로 안쪽 먼저, 그다음 수직
+        level = chk.copy()
+        level[2, 3] = min(chk[2, 3], above[2, 3])
+        to_chk = Step("move", around(above, level, "확인 자세로").poses + go(level, chk, "확인 자세로").poses,
+                      label="확인 자세로")
+        steps += [to_chk,Step("check", [], g.cls, "확인"), around(chk, home_T, "홈으로")]
     else:
         steps.append(around(above, home_T, "홈으로"))
     problems = []
     for s in steps:
         if s.kind == "move":
-            problems += [f"{s.label}: {p}" for p in cp.check_path(s.poses, list(home_pos))]
+            problems += [f"{s.label}: {p}" for p in path_problems(s.poses, list(home_pos))]
     return steps, problems
 
 
@@ -326,7 +373,11 @@ def main():
         table = fo.fit_table(P[valid][::7])
         dets = gv.detect(img, model, args.conf)
         grasps, rejected = gp.plan(dets, depth, cam.K, T_cam, table, spec)
-        tops = [np.nanpercentile(P[..., 2][d.mask & valid], 95) for d in dets if np.any(d.mask & valid)]
+        kept = outside_bins(grasps, bins, c.bin_half + 5.0)
+        if len(kept) < len(grasps):
+            print(f"  담는 통 자리 안 {len(grasps) - len(kept)}개는 집지 않음")
+        grasps = kept
+        tops =[np.nanpercentile(P[..., 2][d.mask & valid], 95) for d in dets if np.any(d.mask & valid)]
         top = float(max(tops)) if tops else -math.inf
         print(f"검출 {len(dets)}개, 잡기 {len(grasps)}개, 가장 높은 물건 윗면 z {top:.0f}")
         for n, g in enumerate(grasps, 1):

@@ -109,6 +109,83 @@ class AroundBaseTests(unittest.TestCase):
         np.testing.assert_allclose(steps[5].poses[-1][:2, 3], [150.0, 230.0], atol=1e-6)
 
 
+FAR = pp.Bin(np.array([548.4, -41.4, 135.0]), -110.65)          # 11-25: 집는 통 앞 반경 550(페트병)
+BOTTLE = gp.Grasp(0, "plastic_bottle", np.array([326.0, -83.0, 19.5]), 0.0, 75.0, state="clear")
+
+
+class FarBinTests(unittest.TestCase):
+    """11-25 실측: 도구 수직이면 플랜지 z 365에서 반경 약 460, z 265에서 560까지(570 거부).
+    → 반경 440 밖은 놓는 높이에서만: 안쪽(반경 420)에서 내려간 뒤 수평으로 나가고, 같은 길로 돌아와 올라간다."""
+    def seq(self, air=0.0, b=FAR):
+        return pp.pick_sequence(BOTTLE, HOME_T, dict(pp.DEFAULT_BINS, plastic_bottle=b), cfg(air=air), object_top=60.0)
+
+    def test_reachable_in_real_and_air(self):
+        for air in (0.0, 100.0):
+            steps, problems = self.seq(air)
+            self.assertEqual(problems, [], air)
+            self.assertEqual(len(steps), 12)
+
+    def test_far_check_pose_is_low_and_inside(self):
+        """11-25 실물: 확인 자세(플랜지 z 447, 반경 430)는 거부, 반경 420·z 390은 감.
+        → 확인 높이를 낮추고(500) 먼 통은 반경 NEAR_R 안에서 찍는다. 카메라가 플랜지보다 바깥이라 통 바닥은 다 보임."""
+        c = cfg()
+        steps, _ = self.seq(100.0)
+        self.assertEqual(steps[10].kind, "check")
+        T = steps[9].poses[-1]
+        self.assertLessEqual(float(np.hypot(*T[:2, 3])), pp.NEAR_R + 1e-6)
+        self.assertLessEqual(flange_z(T), 390.0)
+        C = camera_at(T)
+        for dx in (-c.bin_half, c.bin_half):
+            for dy in (-c.bin_half, c.bin_half):
+                self.assertTrue(in_image([FAR.point[0] + dx, FAR.point[1] + dy, c.bin_floor], C), (dx, dy))
+
+    def test_goes_out_only_at_drop_height(self):
+        for air in (0.0, 100.0):
+            steps, _ = self.seq(air)
+            for k in (5, 6, 8, 9):                              # 통 위로, 통 안으로, 통 위로(놓은 뒤), 확인 자세로
+                for T in steps[k].poses:
+                    if float(np.hypot(*T[:2, 3])) > 440.0 + 1e-6:
+                        self.assertLessEqual(flange_z(T), pp.FAR_Z_MAX + 1e-6, steps[k].label)
+            np.testing.assert_allclose(steps[6].poses[-1][:2, 3], FAR.point[:2], atol=1e-6)
+
+    def test_air_capped_to_drop_height_at_far_bin(self):
+        steps, _ = self.seq(100.0)
+        self.assertAlmostEqual(flange_z(steps[6].poses[-1]), pp.FAR_Z_MAX, places=6)
+        self.assertAlmostEqual(flange_z(steps[2].poses[-1]), 19.5 + 130.0 + 100.0, places=6)   # 집는 쪽은 그대로 공중
+
+    def test_too_far_bin_reported(self):
+        _, problems = self.seq(0.0, pp.Bin(np.array([598.0, -45.0, 135.0]), -110.65))
+        self.assertTrue(any("555" in p for p in problems), problems)
+
+    def test_near_bins_unchanged(self):
+        steps, problems = pp.pick_sequence(CAN, HOME_T, pp.DEFAULT_BINS, cfg(air=100.0), object_top=40.0)
+        self.assertEqual(problems, [])
+        self.assertEqual(len(steps[6].poses), len(hm.interpolate(steps[5].poses[-1], steps[6].poses[-1], 0.0, 80.0, 20.0)))
+
+
+class CheckRouteTests(unittest.TestCase):
+    """11-25 실물: 캔 통 (240, −360) 위(플랜지 z 390, 반경 437, 3축 −9.5°)에서 확인 자세(반경 360, z 447)로
+    비스듬히 오르다 거부. → 같은 높이에서 먼저 안쪽으로 들어온 뒤 수직으로 올라간다."""
+    def test_inward_first_then_straight_up(self):
+        bins = dict(pp.DEFAULT_BINS, can=pp.Bin(np.array([240.0, -360.0, 135.0]), -110.65))
+        steps, problems = pp.pick_sequence(CAN, HOME_T, bins, cfg(air=100.0), object_top=60.0)
+        self.assertEqual(problems, [])
+        above, chk = steps[8].poses[-1], steps[9].poses[-1]
+        self.assertEqual(steps[9].label, "확인 자세로")
+        for T in steps[9].poses:
+            if flange_z(T) > flange_z(above) + 1e-6:
+                np.testing.assert_allclose(T[:2, 3], chk[:2, 3], atol=1e-6)
+
+
+class BinFootprintTests(unittest.TestCase):
+    """병 통(반경 550)은 홈 사진에 걸린다 → 통 자리 안 물건은 집지 않는다(넣은 병을 또 집음)."""
+    def test_inside_bin_dropped(self):
+        bins = dict(pp.DEFAULT_BINS, plastic_bottle=FAR)
+        inside = gp.Grasp(0, "plastic_bottle", np.array([520.0, -20.0, 19.5]), 0.0, 75.0, state="clear")
+        kept = pp.outside_bins([inside, BOTTLE, CAN], bins, 82.0)
+        self.assertEqual(kept, [BOTTLE, CAN])
+
+
 def tip_of(T, c=None):
     """플랜지 자세 → 손가락 끝 가운데(도구 축으로 tool_len)."""
     c = c or pp.PickConfig()
@@ -236,10 +313,10 @@ class CheckPoseTests(unittest.TestCase):
             self.assertGreaterEqual(float(np.hypot(*T[:2, 3])), 200.0 + pp.AROUND_MARGIN - 1e-6, cls)
             C = camera_at(T)
             h = c.bin_half
-            for dx in (-h, h):
-                for dy in (-h, h):
-                    for z in (c.bin_floor, c.bin_top):
-                        self.assertTrue(in_image([b.point[0] + dx, b.point[1] + dy, z], C), (cls, dx, dy, z))
+            for dx in (-h, h):                                  # 11-25 높이 500: 통 안 물건이 놓이는 바닥은 다,
+                for dy in (-h, h):                              # 테두리 귀퉁이는 조금 잘려도 됨
+                    self.assertTrue(in_image([b.point[0] + dx, b.point[1] + dy, c.bin_floor], C), (cls, dx, dy))
+                    self.assertTrue(in_image([b.point[0] + dx * 0.7, b.point[1] + dy * 0.7, c.bin_top], C), (cls, dx, dy))
 
     def test_every_bin_reachable_with_check(self):
         for g in (CAN, CUP, gp.Grasp(0, "plastic_bottle", np.array([300.0, -60.0, 19.5]), 0.0, 75.0, state="clear")):
