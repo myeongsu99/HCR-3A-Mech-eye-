@@ -267,7 +267,7 @@ class Runner:
         if self.cell.c.air <= 0:                   # 실제 모드: 물건이 옮겨졌으니 바로 다음
             return
         name = NAMES.get(g.cls, g.cls)
-        self._wset("대기", f"{name}를 치워 주세요(공중 연습)")
+        self._wset("대기", f"{name}을 치워 주세요(공중 연습)")
         while True:
             self._sleep(self.wait_sec)
             shot = self.cell.shoot()
