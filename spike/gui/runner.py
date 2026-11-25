@@ -65,6 +65,12 @@ class Runner:
         with self._lock:
             self._state, self._reason = state, reason
 
+    def _wset(self, state: str, reason: str = "") -> None:
+        """사이클 스레드의 상태 변경: 사람이 정지·긴급정지한 뒤에는 덮어쓰지 않는다(11-25 --sim에서 찍는 중 정지가 묻힘)."""
+        with self._lock:
+            if self._stop_kind is None:
+                self._state, self._reason = state, reason
+
     def _put_image(self, name: str, img) -> None:
         if img is None:
             return
@@ -200,7 +206,7 @@ class Runner:
     def _run_loop(self) -> None:
         while True:
             self._check()
-            self._set("실행", "찍는 중")
+            self._wset("실행", "찍는 중")
             shot = self.cell.shoot()
             self._put_image("home", shot.view)
             chosen = None
@@ -219,7 +225,7 @@ class Runner:
             if chosen is None:
                 with self._lock:
                     self._target = None
-                self._set("대기", "집을 물건 없음 — 물건을 놓으면 다시 시작")
+                self._wset("대기", "집을 물건 없음 — 물건을 놓으면 다시 시작")
                 self._sleep(self.wait_sec)
                 continue
             g, steps = chosen
@@ -237,7 +243,7 @@ class Runner:
             self._target = {"cls": g.cls, "center": np.asarray(g.center, float).tolist()}
         while p["i"] < len(steps):
             s = steps[p["i"]]
-            self._set("실행", f"{NAMES.get(g.cls, g.cls)}: {s.label}")
+            self._wset("실행", f"{NAMES.get(g.cls, g.cls)}: {s.label}")
             if s.kind == "move":
                 while p["j"] < len(s.poses):
                     self._check()
@@ -261,7 +267,7 @@ class Runner:
         if self.cell.c.air <= 0:                   # 실제 모드: 물건이 옮겨졌으니 바로 다음
             return
         name = NAMES.get(g.cls, g.cls)
-        self._set("대기", f"{name}를 치워 주세요(공중 연습)")
+        self._wset("대기", f"{name}를 치워 주세요(공중 연습)")
         while True:
             self._sleep(self.wait_sec)
             shot = self.cell.shoot()
@@ -297,7 +303,7 @@ class Runner:
         for T in steps:
             self._check()
             self.mover.move(*hm.T_to_pose(T))
-        self._set("준비", "홈 도착")
+        self._wset("준비", "홈 도착")
         self.log("홈 도착")
 
     # ---------- 화면용 ----------

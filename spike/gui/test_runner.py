@@ -179,6 +179,21 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(snap["target"]["cls"], "paper_cup")
         self.assertTrue(any("닿지 않음" in line for line in snap["log"]))
 
+    def test_pause_during_slow_shot_stays_paused(self):
+        """11-25 --sim: 첫 촬영(모델 불러오기 약 20초) 중 일시정지 → 촬영이 끝난 스레드가 상태를 '실행'으로 덮어썼다."""
+        self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
+        slow = cell.shoot
+        cell.shoot = lambda: (time.sleep(0.6), slow())[1]
+        self.r.start()
+        time.sleep(0.2)
+        self.assertTrue(self.r.pause("화면 연결 끊김")[0])
+        time.sleep(1.0)
+        snap = self.r.snapshot()
+        self.assertEqual(snap["state"], "일시정지")
+        self.assertEqual(snap["reason"], "화면 연결 끊김")
+        self.assertEqual(len(s.moves), 0)
+        self.assertTrue(self.r.resume()[0])
+
     def test_snapshot_has_frames_and_position(self):
         self.r, s, _ = make([shot([])], {})
         snap = self.r.snapshot()
