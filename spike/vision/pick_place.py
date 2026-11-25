@@ -304,6 +304,121 @@ def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: Pick
     return steps, path_problems(poses, list(home_pos), labels=labels)
 
 
+@dataclass
+class Shot:
+    """홈에서 찍은 한 장의 결과. objects = 검출된 모든 물건의 (종류, 베이스 xy), 잡기 후보가 없는 것도 포함."""
+    view: np.ndarray
+    grasps: List[gp.Grasp]
+    top: float
+    objects: List
+
+
+def removed(shot: Shot, cls: str, xy, radius: float = 40.0) -> bool:
+    """공중 연습: 방금 간 물건(종류 cls, 잡을 점 xy)을 사람이 치웠는지 = 같은 종류가 radius 안에 없음."""
+    return not any(c == cls and float(np.hypot(*(np.asarray(p)[:2] - np.asarray(xy)[:2]))) <= radius
+                   for c, p in shot.objects)
+
+
+class PickCell:
+    """한 사이클에 필요한 로봇·카메라 동작 묶음(pick_place 창과 GUI가 같이 쓴다). 화면 표시는 하지 않는다."""
+
+    def __init__(self, session, cam, gripper, c: PickConfig, bins: Dict[str, Bin], model: str, conf: float,
+                 detect=None, camera_T=None, log=print):
+        import grasp_view as gv
+        self.session, self.cam, self.gripper, self.c, self.bins = session, cam, gripper, c, bins
+        self.model, self.conf, self.log = model, conf, log
+        self.detect = detect or gv.detect
+        self.camera_T = camera_T or gv.camera_T
+        self.home = cp.load_home(cp.HOME_PATH)
+        self.home_T = hm.pose_to_T(*self.home)
+        self.spec = gp.GripperSpec()
+        self.mount = load_mount()
+        self.last_count: Dict[str, int] = {}
+
+    def at_home(self) -> bool:
+        return math.dist(self.session.status().position, self.home[0]) <= cp.AT_HOME_MM
+
+    def _capture(self):
+        import find_objects as fo
+        s = self.session.status()
+        img, depth = self.cam.capture_rgbd()
+        T_cam = self.camera_T(s.position, s.orientation, s.joint[5])
+        P = fo.depth_to_base(depth, self.cam.K, T_cam)
+        return img, depth, T_cam, P, np.isfinite(P[..., 2])
+
+    def shoot(self) -> Shot:
+        import find_objects as fo
+        import grasp_view as gv
+        img, depth, T_cam, P, valid = self._capture()
+        table = fo.fit_table(P[valid][::7])
+        dets = self.detect(img, self.model, self.conf)
+        grasps, rejected = gp.plan(dets, depth, self.cam.K, T_cam, table, self.spec)
+        kept = outside_bins(grasps, self.bins, self.c.bin_half + 5.0)
+        if len(kept) < len(grasps):
+            self.log(f"  담는 통 자리 안 {len(grasps) - len(kept)}개는 집지 않음")
+        grasps = kept
+        tops = [np.nanpercentile(P[..., 2][d.mask & valid], 95) for d in dets if np.any(d.mask & valid)]
+        top = float(max(tops)) if tops else -math.inf
+        objects = []
+        for d in dets:
+            if not d.mask.any():
+                continue
+            v, u = np.nonzero(d.mask)
+            seed = gp.footprint_xy(d.mask, self.cam.K, T_cam, 0.0).mean(axis=0)
+            tz = gp.table_z_at(table, *seed)
+            r = gp.SHAPES[d.cls].radius if d.cls in gp.SHAPES else 0.0
+            objects.append((d.cls, gp.footprint_xy(d.mask, self.cam.K, T_cam, tz + r).mean(axis=0)))
+        self.log(f"검출 {len(dets)}개, 잡기 {len(grasps)}개, 가장 높은 물건 윗면 z {top:.0f}")
+        for n, g in enumerate(grasps, 1):
+            tilt = f" 기울임 {g.tilt:+.0f}°" if g.tilt else ""
+            self.log(f"  {n}. {g.cls:<14} {g.state:<5}{tilt} 점수 {g.score:.2f} → {g.cls} 통")
+        for i, why in rejected:
+            self.log(f"  x {dets[i].cls}: {why}")
+        return Shot(gv.draw_grasps(img, dets, grasps, rejected, self.cam.K, T_cam, self.spec), grasps, top, objects)
+
+    def plan(self, g: gp.Grasp, top: float):
+        return pick_sequence(g, self.home_T, self.bins, self.c, top, self.mount, self.session.status().joint[5])
+
+    def look_in_bin(self, cls: str) -> dict:
+        """확인 자세에서 한 장: 통 안 종류별 개수 → 판정. 뎁스가 없는 물건은 화면 무게중심 광선을 통 바닥 + 30에 맞춤.
+        반환에 그림(vis)도 넣는다(표시는 부르는 쪽)."""
+        import grasp_view as gv
+        time.sleep(hc.SETTLE_SEC)
+        img, depth, T_cam, P, valid = self._capture()
+        c, K = self.c, self.cam.K
+        dets = self.detect(img, self.model, self.conf)
+        items = []
+        for d in dets:
+            m = d.mask & valid
+            if np.count_nonzero(m) >= 20:
+                items.append((d.cls, np.median(P[m], axis=0)))
+            else:
+                v, u = np.nonzero(d.mask)
+                ray = T_cam[:3, :3] @ np.linalg.inv(K) @ [u.mean(), v.mean(), 1.0]
+                o = T_cam[:3, 3]
+                items.append((d.cls, o + (c.bin_floor + 30.0 - o[2]) / ray[2] * ray))
+        b = self.bins[cls]
+        counts = bin_contents(items, b, c.bin_half)
+        verdict = drop_verdict(cls, counts, self.last_count.get(cls))
+        self.last_count[cls] = counts.get(cls, 0)
+        others = {k: v for k, v in counts.items() if k != cls}
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = os.path.join(HERE, "output", f"check_{cls}_{stamp}.png")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        cv2.imwrite(path, img)
+        vis = gv.draw_grasps(img, dets, [], [], K, T_cam, self.spec)
+        h = c.bin_half
+        rim = [gv.project([b.point[0] + dx, b.point[1] + dy, c.bin_top], K, T_cam)
+               for dx, dy in ((-h, -h), (h, -h), (h, h), (-h, h))]
+        cv2.polylines(vis, [np.int32(rim)], True, (255, 255, 255), 2)
+        words = {"in": "들어감", "unchanged": "개수 그대로(가려졌거나 안 들어감)", "missing": "안 보임"}
+        self.log(f"  확인: {cls} 통 안 {counts or '비어 있음'} → {words[verdict]}"
+                 + (f", 다른 종류 섞임 {others}" if others else "")
+                 + (" (공중 연습: 실제로 놓지 않았으니 안 보이는 게 정상)" if c.air > 0 else ""))
+        return {"verdict": verdict, "counts": counts, "mixed": others, "image": path,
+                "camera": np.round(T_cam[:3, 3], 1).tolist(), "vis": vis}
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--host", default="192.168.10.100")
@@ -339,25 +454,19 @@ def main():
             session.close()
         return
 
-    import find_objects as fo
     import grasp_view as gv
-    home = cp.load_home(cp.HOME_PATH)
-    home_T = hm.pose_to_T(*home)
     bins = load_bins(args.bins)
-    spec = gp.GripperSpec()
-    mount = load_mount()
-    last_count: Dict[str, int] = {}          # 통마다 지난 확인 때 그 종류 개수
     model = args.model or gv.MODEL
     log_path = os.path.join(HERE, "output", "pick_" + datetime.now().strftime("%Y%m%d_%H%M%S") + ".jsonl")
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     print(f"모드: {'실제 하강' if args.real else f'공중 연습(+{c.air:.0f}mm)'}, 도구 {c.tool_len:.0f}mm, "
           f"속도 {args.speed * 100:.0f}%, 통: " + ", ".join(f"{k} {np.round(v.point, 0).tolist()}" for k, v in bins.items()))
     cam = cp.RGBDCamera()
+    cell = PickCell(session, cam, gripper, c, bins, model, args.conf)
+    home, home_T = cell.home, cell.home_T
     mover = hc.Mover(session, stop_requested=hc.esc_pressed)
     cv2.namedWindow(WIN)
-
-    def at_home():
-        return math.dist(session.status().position, home[0]) <= cp.AT_HOME_MM
+    at_home = cell.at_home
 
     def follow(poses):
         for T in poses:
@@ -367,68 +476,14 @@ def main():
             mover.move(*hm.T_to_pose(T))
 
     def shoot():
-        s = session.status()
-        img, depth = cam.capture_rgbd()
-        T_cam = gv.camera_T(s.position, s.orientation, s.joint[5])
-        P = fo.depth_to_base(depth, cam.K, T_cam)
-        valid = np.isfinite(P[..., 2])
-        table = fo.fit_table(P[valid][::7])
-        dets = gv.detect(img, model, args.conf)
-        grasps, rejected = gp.plan(dets, depth, cam.K, T_cam, table, spec)
-        kept = outside_bins(grasps, bins, c.bin_half + 5.0)
-        if len(kept) < len(grasps):
-            print(f"  담는 통 자리 안 {len(grasps) - len(kept)}개는 집지 않음")
-        grasps = kept
-        tops =[np.nanpercentile(P[..., 2][d.mask & valid], 95) for d in dets if np.any(d.mask & valid)]
-        top = float(max(tops)) if tops else -math.inf
-        print(f"검출 {len(dets)}개, 잡기 {len(grasps)}개, 가장 높은 물건 윗면 z {top:.0f}")
-        for n, g in enumerate(grasps, 1):
-            tilt = f" 기울임 {g.tilt:+.0f}°" if g.tilt else ""
-            print(f"  {n}. {g.cls:<14} {g.state:<5}{tilt} 점수 {g.score:.2f} → {g.cls} 통")
-        for i, why in rejected:
-            print(f"  x {dets[i].cls}: {why}")
-        return gv.draw_grasps(img, dets, grasps, rejected, cam.K, T_cam, spec), grasps, top
+        sh = cell.shoot()
+        return sh.view, sh.grasps, sh.top
 
     def look_in_bin(cls):
-        """확인 자세에서 한 장: 통 안 종류별 개수 → 판정. 뎁스가 없는 물건은 화면 무게중심 광선을 통 바닥 + 30에 맞춤."""
-        time.sleep(hc.SETTLE_SEC)
-        s = session.status()
-        img, depth = cam.capture_rgbd()
-        T_cam = gv.camera_T(s.position, s.orientation, s.joint[5])
-        P = fo.depth_to_base(depth, cam.K, T_cam)
-        valid = np.isfinite(P[..., 2])
-        dets = gv.detect(img, model, args.conf)
-        items = []
-        for d in dets:
-            m = d.mask & valid
-            if np.count_nonzero(m) >= 20:
-                items.append((d.cls, np.median(P[m], axis=0)))
-            else:
-                v, u = np.nonzero(d.mask)
-                ray = T_cam[:3, :3] @ np.linalg.inv(cam.K) @ [u.mean(), v.mean(), 1.0]
-                o = T_cam[:3, 3]
-                items.append((d.cls, o + (c.bin_floor + 30.0 - o[2]) / ray[2] * ray))
-        b = bins[cls]
-        counts = bin_contents(items, b, c.bin_half)
-        verdict = drop_verdict(cls, counts, last_count.get(cls))
-        last_count[cls] = counts.get(cls, 0)
-        others = {k: v for k, v in counts.items() if k != cls}
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        path = os.path.join(HERE, "output", f"check_{cls}_{stamp}.png")
-        cv2.imwrite(path, img)
-        vis = gv.draw_grasps(img, dets, [], [], cam.K, T_cam, spec)
-        h = c.bin_half
-        rim = [gv.project([b.point[0] + dx, b.point[1] + dy, c.bin_top], cam.K, T_cam)
-               for dx, dy in ((-h, -h), (h, -h), (h, h), (-h, h))]
-        cv2.polylines(vis, [np.int32(rim)], True, (255, 255, 255), 2)
-        words = {"in": "들어감", "unchanged": "개수 그대로(가려졌거나 안 들어감)", "missing": "안 보임"}
-        print(f"  확인: {cls} 통 안 {counts or '비어 있음'} → {words[verdict]}"
-              + (f", 다른 종류 섞임 {others}" if others else "")
-              + (" (공중 연습: 실제로 놓지 않았으니 안 보이는 게 정상)" if c.air > 0 else ""))
-        cv2.imshow(WIN, cv2.resize(vis, None, fx=cp.SCALE, fy=cp.SCALE))
+        r = cell.look_in_bin(cls)
+        cv2.imshow(WIN, cv2.resize(r.pop("vis"), None, fx=cp.SCALE, fy=cp.SCALE))
         cv2.waitKey(1)
-        return {"verdict": verdict, "counts": counts, "mixed": others, "image": path,
-                "camera": np.round(T_cam[:3, 3], 1).tolist()}
+        return r
 
     try:
         view, grasps, top = shoot() if at_home() else (np.zeros((1024, 1280, 3), np.uint8), [], -math.inf)
@@ -456,7 +511,7 @@ def main():
                 print("홈이 아니거나 잡을 물건이 없습니다")
                 continue
             g = grasps[0]
-            steps, problems = pick_sequence(g, home_T, bins, c, top, mount, session.status().joint[5])
+            steps, problems = cell.plan(g, top)
             if problems:
                 print("갈 수 없음:", "; ".join(problems[:3]))
                 continue

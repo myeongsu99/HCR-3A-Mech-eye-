@@ -192,6 +192,41 @@ class BinFootprintTests(unittest.TestCase):
         self.assertEqual(kept, [BOTTLE, CAN])
 
 
+class RemovedTests(unittest.TestCase):
+    """공중 연습: 한 사이클 뒤 사람이 그 물건을 치웠는지(같은 종류가 잡을 점 40mm 안에 없음)."""
+    def shot(self, objects):
+        return pp.Shot(view=None, grasps=[], top=0.0, objects=[(c, np.array(xy, float)) for c, xy in objects])
+
+    def test_removed_true_when_class_absent(self):
+        self.assertTrue(pp.removed(self.shot([]), "can", np.array([300.0, -80.0])))
+
+    def test_removed_false_when_same_class_within_40mm(self):
+        self.assertFalse(pp.removed(self.shot([("can", (325.0, -80.0))]), "can", np.array([300.0, -80.0])))
+
+    def test_removed_true_when_other_class_there(self):
+        self.assertTrue(pp.removed(self.shot([("paper_cup", (300.0, -80.0)), ("can", (400.0, -80.0))]), "can",
+                                   np.array([300.0, -80.0])))
+
+
+class PickCellTests(unittest.TestCase):
+    def test_objects_include_ungraspable(self):
+        """검출은 됐지만 잡기 후보가 없는 물건(작은 마스크)도 objects에 들어가야 '치움'으로 오판하지 않는다."""
+        from types import SimpleNamespace
+        import test_grasp_plan as tg
+        boxes = [tg.can_at(), tg.can_at(dy=150.0, lx=20.0, ly=20.0)]
+        depth, ids = tg.render_ids(boxes)
+        dets = [gp.Detection("can", 0.9, ids == 0), gp.Detection("can", 0.9, ids == 1)]
+        session = SimpleNamespace(status=lambda: SimpleNamespace(position=[0, 0, 0], orientation=[180, 0, 0],
+                                                                 joint=[0, 0, 0, 0, 0, 0]))
+        cam = SimpleNamespace(K=tg.K, capture_rgbd=lambda: (np.zeros(depth.shape + (3,), np.uint8), depth))
+        cell = pp.PickCell(session, cam, gr.FakeGripper(0.0), cfg(), pp.DEFAULT_BINS, "unused", 0.5,
+                           detect=lambda img, model, conf: dets, camera_T=lambda pos, ori, q6: tg.T_CAM)
+        shot = cell.shoot()
+        self.assertEqual(len(shot.grasps), 1)
+        self.assertEqual(len(shot.objects), 2)
+        self.assertEqual([c for c, _ in shot.objects], ["can", "can"])
+
+
 def tip_of(T, c=None):
     """플랜지 자세 → 손가락 끝 가운데(도구 축으로 tool_len)."""
     c = c or pp.PickConfig()
