@@ -37,10 +37,16 @@
   .s-준비 { color:var(--accent); } .s-실행 { color:var(--ok); } .s-대기 { color:var(--warn); }
   .s-일시정지 { color:var(--warn); } .s-긴급정지 { color:var(--stop); } .s-연결 { color:var(--sub); }
   .keys { color:var(--sub); font-size:12px; margin-top:6px; }
+  .source { font:800 18px system-ui, sans-serif; padding:4px 14px; border-radius:6px; background:#eef1f4; color:var(--sub); }
+  .source.real { background:var(--stop); color:#fff; }
+  .source.virtual { background:#3b5bdb; color:#fff; }
+  body.virtual header { border-bottom:4px solid #3b5bdb; }
+  body.real header { border-bottom:4px solid var(--stop); }
 </style>
 </head>
 <body>
 <header>
+  <span id="source" class="source">-</span>
   <h1>HCR-3A 분류 조작</h1>
   <span id="conn" class="badges"><span>서버 연결 중…</span></span>
   <span class="notice">이 화면은 안전 장치가 아닙니다. 비상 시 펜던트 비상정지를 누르세요.</span>

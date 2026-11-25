@@ -215,6 +215,14 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(s.moves, [])
         self.assertIs(self.r.mover.session, g)                     # 사이클 이동은 이 통로로만
 
+    def test_snapshot_says_virtual_or_real(self):
+        """화면에 가상(--sim)/실물을 크게 보여 주기 위해 snapshot에 source가 있어야 한다. 기본은 실물."""
+        s = sim.FakeSession(move_time=0.05)
+        cell = FakeCell([shot([])], {})
+        cell.session = s
+        self.assertEqual(rn.Runner(lambda log: cell, s).snapshot()["source"], "실물")
+        self.assertEqual(rn.Runner(lambda log: cell, s, source="가상").snapshot()["source"], "가상")
+
     def test_snapshot_has_frames_and_position(self):
         self.r, s, _ = make([shot([])], {})
         snap = self.r.snapshot()

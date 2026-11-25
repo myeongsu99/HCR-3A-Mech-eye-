@@ -109,6 +109,11 @@ const fmt = (a, d = 1) => (a ? a.map((v) => v.toFixed(d)).join(", ") : "-");
 let state = "연결 안 됨", imgSeen = {};
 function render(s) {
   state = s.state;
+  const real = s.source === "실물";
+  $("source").textContent = real ? "실물 로봇" : "가상 (로봇 연결 안 됨)";
+  $("source").className = "source " + (real ? "real" : "virtual");
+  document.body.className = real ? "real" : "virtual";
+  document.title = (real ? "[실물] " : "[가상] ") + "HCR-3A 조작";
   $("state").textContent = s.state;
   $("state").className = "s-" + s.state.split(" ")[0];
   $("reason").textContent = s.reason || "";

@@ -60,8 +60,9 @@ class _GuardedSession:
 
 
 class Runner:
-    def __init__(self, cell_factory, session, wait_sec: float = WAIT_SEC):
+    def __init__(self, cell_factory, session, wait_sec: float = WAIT_SEC, source: str = "실물"):
         self.session = session
+        self.source = source                        # "실물" | "가상"(--sim) — 화면에 크게 표시
         self.wait_sec = wait_sec
         self._lock = threading.RLock()
         self._logs = deque(maxlen=50)
@@ -346,7 +347,7 @@ class Runner:
                     st = p["steps"][k]
                     if st.kind == "move":
                         path += [T[:3, 3].tolist() for T in st.poses[(p["j"] if k == p["i"] else 0):]]
-            snap = {"state": self._state, "reason": self._reason, "latched": self._latched,
+            snap = {"source": self.source, "state": self._state, "reason": self._reason, "latched": self._latched,
                     "mode": "공중 연습" if self.cell.c.air > 0 else "실제",
                     "connected": s is not None, "warnings": list(view.warnings),
                     "target": self._target, "path": path, "bad": list(self._bad),
