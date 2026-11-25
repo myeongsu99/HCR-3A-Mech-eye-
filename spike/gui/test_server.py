@@ -88,12 +88,13 @@ class ServerTests(unittest.TestCase):
         self.assertIn("pause:화면 연결 끊김", [c for c, _ in self.runner.calls])
 
     def test_connected_client_keeps_running(self):
-        self.runner.state = "실행"
         with urllib.request.urlopen(self.base + "/events", timeout=5) as r:
+            r.readline()                                    # 화면이 먼저 붙은 뒤 실행
+            self.runner.state = "실행"
             t0 = time.monotonic()
             while time.monotonic() - t0 < 1.0:
                 r.readline()
-        self.assertNotIn("pause:화면 연결 끊김", [c for c, _ in self.runner.calls[:1]])
+            self.assertNotIn("pause:화면 연결 끊김", [c for c, _ in self.runner.calls])
 
     def test_unknown_cmd_400(self):
         with self.assertRaises(urllib.error.HTTPError) as cm:
