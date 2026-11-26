@@ -93,6 +93,16 @@ class ConnectTests(SessionBase):
         self.assertIn("서보(모터)가 꺼져 있습니다", msg)
         self.assertEqual(self.s.snapshot()["state"], "연결 안 됨")
 
+    def test_sim_connect_uses_board_camera(self):
+        from trashsort.setup.board import SimSetupCamera
+        s = SetupSession(os.path.join(self.tmp.name, "simsite"), sim=REPLAY)
+        try:
+            ok, msg = s.command("connect", self.connect_args())
+            self.assertTrue(ok, msg)
+            self.assertIsInstance(s.camera, SimSetupCamera)
+        finally:
+            s.close()
+
     def test_unknown_command(self):
         self.assertFalse(self.s.command("jump", {})[0])
 

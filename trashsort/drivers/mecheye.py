@@ -23,8 +23,9 @@ class MechEyeCamera:
         self._use_user_set(user_set)
         intr = CameraIntrinsics()
         self._ok(self.cam.get_camera_intrinsics(intr), "내부 파라미터")
-        m = intr.texture.camera_matrix
+        m, d = intr.texture.camera_matrix, intr.texture.camera_distortion
         self.K = np.array([[m.fx, 0, m.cx], [0, m.fy, m.cy], [0, 0, 1]], np.float64)
+        self.dist = np.array([d.k1, d.k2, d.p1, d.p2, d.k3], np.float64)   # 보정판 자세 계산용(선택 속성)
 
     @staticmethod
     def _ok(err, what):

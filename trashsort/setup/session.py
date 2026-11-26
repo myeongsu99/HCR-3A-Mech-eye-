@@ -28,7 +28,10 @@ def default_connect(cfg: config.SiteConfig, sim: Optional[str]):
     from ..drivers.hcr3a import HCR3A_MODEL
     if sim:
         from ..drivers.sim import ReplayCamera, SimRobot
-        return SimRobot(HCR3A_MODEL), ReplayCamera(sim)
+        from .board import SimSetupCamera, load_truth
+        robot = SimRobot(HCR3A_MODEL)
+        truth = load_truth(sim)
+        return robot, (SimSetupCamera(sim, robot, truth) if truth else ReplayCamera(sim))
     robot = registry.make_robot(cfg, False)
     try:
         return robot, registry.make_camera(cfg, None)

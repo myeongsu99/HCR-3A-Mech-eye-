@@ -1,0 +1,8 @@
+{
+ "cols": 7,
+ "rows": 5,
+ "dictionary": "DICT_5X5_100",
+ "marker_ratio": 0.72,
+ "pdf": "charuco_7x5_25mm_A4.pdf",
+ "note": "A4에 인쇄한 뒤 칸 6개 길이를 자로 재어 화면에 입력한다(인쇄 배율에 따라 칸 크기가 달라짐). 설계 칸 25mm, 마커 18mm."
+}
