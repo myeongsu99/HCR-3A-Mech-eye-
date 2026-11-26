@@ -83,10 +83,18 @@ def load_site(path: str, check_files: bool = True, partial: bool = False) -> Sit
     return cfg
 
 
+def rel_or_abs(path: str, folder: str) -> str:
+    """site 폴더 기준 상대 경로. 다른 드라이브라 상대 경로가 없으면 절대 경로(슬래시)."""
+    try:
+        return os.path.relpath(path, folder).replace("\\", "/")
+    except ValueError:
+        return os.path.abspath(path).replace("\\", "/")
+
+
 def save_site(cfg: SiteConfig) -> None:
     """경로는 site 폴더 기준 상대 경로로 쓴다."""
     data = {"site": cfg.site, "robot": cfg.robot, "camera": cfg.camera, "gripper": cfg.gripper,
-            "model": os.path.relpath(cfg.model, cfg.folder).replace("\\", "/") if cfg.model else "",
+            "model": rel_or_abs(cfg.model, cfg.folder) if cfg.model else "",
             "bins": cfg.bins, "workspace": cfg.workspace}
     if cfg.home is not None:
         data["home"] = {"position": list(cfg.home[0]), "orientation": list(cfg.home[1])}

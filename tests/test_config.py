@@ -61,6 +61,22 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(b.bins, {})
         self.assertEqual(b.workspace, {})
 
+    def test_save_keeps_absolute_model_on_other_drive(self):
+        """다른 드라이브의 모델: 상대 경로를 만들 수 없으면 절대 경로로 저장(Windows relpath ValueError)."""
+        from unittest import mock
+        write_site(self.folder)
+        cfg = config.load_site(self.folder)
+        real = os.path.relpath
+
+        def relpath(p, start=None):
+            if os.path.normcase(p) == os.path.normcase(cfg.model):
+                raise ValueError("path is on mount 'D:', start on mount 'C:'")
+            return real(p, start)
+        with mock.patch.object(config.os.path, "relpath", relpath):
+            config.save_site(cfg)
+        with open(os.path.join(self.folder, "site.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["model"], cfg.model.replace("\\", "/"))
+
     def test_partial_false_still_requires_keys(self):
         with open(os.path.join(self.folder, "site.json"), "w", encoding="utf-8") as f:
             json.dump({"site": "new", "robot": {"driver": "hcr3a"}}, f)

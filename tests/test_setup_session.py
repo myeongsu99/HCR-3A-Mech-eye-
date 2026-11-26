@@ -430,9 +430,24 @@ class VerifySessionTests(SessionBase):
         self.assertEqual(c["plastic_bottle"], "도착")
         self.assertLess(np.linalg.norm(np.array(self.robot.state().position) - self.site["home"]["position"]), 2.0)
 
+    def test_redoing_earlier_step_clears_check_results(self):
+        self.s._verify["a"] = "맞음"
+        self.assertTrue(self.s.command("verify_b", {"error_mm": 1.0})[0])
+        self.assertTrue(self.s.command("set_home", {})[0])          # 앞 단계를 다시 저장
+        v = self.s.snapshot()["verify"]
+        self.assertIsNone(v["a"])
+        self.assertIsNone(v["b_mm"])
+
+    def test_check_a_needs_photo_first(self):
+        ok, msg = self.s.command("verify_a", {"ok": True})
+        self.assertFalse(ok)
+        self.assertIn("사진", msg)
+        self.assertIsNone(self.s.snapshot()["verify"]["a"])
+
     def test_all_checks_write_report(self):
         from trashsort.setup import report
-        self.s._verify["a"] = "맞음"                        # a는 인식 모델이 필요 — 여기선 기록만
+        self.s._verify["summary"] = {"can": 1}               # a는 인식 모델이 필요 — 분석 결과가 있는 것으로
+        self.assertTrue(self.s.command("verify_a", {"ok": True})[0])
         self.assertTrue(self.s.command("verify_b", {"error_mm": 1.0})[0])
         self.assertTrue(self.s.command("verify_c_start", {})[0])
         self.assertTrue(self.idle(120.0))

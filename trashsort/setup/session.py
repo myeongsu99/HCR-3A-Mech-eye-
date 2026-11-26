@@ -113,6 +113,8 @@ class SetupSession:
 
     def _save(self, step: Optional[str] = None) -> None:
         config.save_site(self.cfg)
+        if step and step != "verify":               # 앞 단계가 바뀌면 그 전 확인 결과는 버린다
+            self._verify = {"a": None, "b_mm": None, "c": None, "summary": None}
         if step:
             self.st = state.mark_saved(self.st, step, _now())
             state.save_state(self.folder, self.st)
@@ -542,6 +544,8 @@ class SetupSession:
     def _cmd_verify_a(self, args):
         if self._need("verify"):
             return False, self._need("verify")
+        if self._verify["summary"] is None:
+            return False, "먼저 [사진 찍고 분석]으로 홈 사진을 보세요"
         self._verify["a"] = "맞음" if args.get("ok") else "다름"
         self._finish_verify()
         return True, f"확인 a: {self._verify['a']}"
@@ -689,8 +693,7 @@ class SetupSession:
                     "latched": self._latched, "connected": s is not None,
                     "steps": {k: state.label(st, k) for k in state.STEPS},
                     "site": {"site": self.cfg.site, "robot": self.cfg.robot, "camera": self.cfg.camera,
-                             "model": os.path.relpath(self.cfg.model, self.folder).replace("\\", "/")
-                             if self.cfg.model else "",
+                             "model": config.rel_or_abs(self.cfg.model, self.folder) if self.cfg.model else "",
                              "home": None if self.cfg.home is None else
                              {"position": self.cfg.home[0], "orientation": self.cfg.home[1]},
                              "bins": self.cfg.bins, "workspace": self.cfg.workspace},
