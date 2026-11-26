@@ -105,5 +105,78 @@ class ConnectTests(SessionBase):
         self.assertEqual(self.s.snapshot()["state"], "준비")
 
 
+class JogSessionTests(SessionBase):
+    def setUp(self):
+        super().setUp()
+        ok, msg = self.s.command("connect", self.connect_args())
+        assert ok, msg
+
+    def idle(self, timeout=10.0):
+        return wait_for(lambda: self.s.snapshot()["state"] != "실행", timeout)
+
+    def test_jog_moves_one_step(self):
+        z0 = self.robot.state().position[2]
+        ok, msg = self.s.command("jog", {"kind": "linear", "axis": "z", "step": 10})
+        self.assertTrue(ok, msg)
+        self.assertTrue(self.idle())
+        self.assertAlmostEqual(self.robot.state().position[2], z0 + 10.0, delta=0.5)
+        self.assertEqual(len(self.robot.moves), 1)
+        self.assertEqual(self.s.snapshot()["state"], "준비")
+
+    def test_joint_jog(self):
+        q0 = self.robot.state().joint[5]
+        self.assertTrue(self.s.command("jog", {"kind": "joint", "axis": 5, "step": 5})[0])
+        self.assertTrue(self.idle())
+        self.assertAlmostEqual(self.robot.state().joint[5], q0 + 5.0, delta=0.3)
+
+    def test_jog_rejects_unknown_step(self):
+        ok, _ = self.s.command("jog", {"kind": "linear", "axis": "x", "step": 7})
+        self.assertFalse(ok)
+        self.assertEqual(self.robot.moves, [])
+
+    def test_jog_refused_while_moving(self):
+        self.assertTrue(self.s.command("jog", {"kind": "linear", "axis": "z", "step": 10})[0])
+        ok, msg = self.s.command("jog", {"kind": "linear", "axis": "z", "step": 10})
+        self.assertFalse(ok)
+        self.assertIn("이동 중", msg)
+        self.assertTrue(self.idle())
+        self.assertEqual(len(self.robot.moves), 1)
+
+    def test_blocked_jog_sends_nothing(self):
+        self.robot.place([300.0, -100.0, 85.0], [180.0, 0.0, -110.65])
+        ok, msg = self.s.command("jog", {"kind": "linear", "axis": "z", "step": -10})
+        self.assertFalse(ok)
+        self.assertIn("바닥", msg)
+        self.assertEqual(self.robot.moves, [])
+
+    def test_estop_latches_jog(self):
+        self.s.estop()
+        self.assertFalse(self.s.command("jog", {"kind": "linear", "axis": "z", "step": 1})[0])
+        self.s.reset()
+        self.assertTrue(self.s.command("jog", {"kind": "linear", "axis": "z", "step": 1})[0])
+        self.assertTrue(self.idle())
+
+    def test_watchdog_pause_stops_motion(self):
+        self.robot.move_time = 2.0
+        self.assertTrue(self.s.command("jog", {"kind": "linear", "axis": "z", "step": 50})[0])
+        time.sleep(0.3)
+        self.assertTrue(self.s.pause("화면 연결 끊김")[0])
+        self.assertTrue(self.idle(5.0))
+        snap = self.s.snapshot()
+        self.assertGreaterEqual(self.robot.stop_calls, 1)
+        self.assertEqual(snap["state"], "준비")
+        self.assertEqual(snap["reason"], "화면 연결 끊김")
+
+    def test_estop_during_joint_jog_is_quick(self):
+        self.robot.move_time = 3.0
+        self.assertTrue(self.s.command("jog", {"kind": "joint", "axis": 5, "step": 5})[0])
+        time.sleep(0.2)
+        t0 = time.monotonic()
+        self.s.estop()
+        self.assertTrue(self.idle(5.0))
+        self.assertLess(time.monotonic() - t0, 1.5)
+        self.assertEqual(self.s.snapshot()["state"], "긴급정지")
+
+
 if __name__ == "__main__":
     unittest.main()

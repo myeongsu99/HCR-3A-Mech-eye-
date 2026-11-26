@@ -13,8 +13,10 @@ import cv2
 import numpy as np
 
 from .. import config
-from ..core import kin, vision
-from . import state
+from ..core import geometry as hm
+from ..core import kin, motion, vision
+from ..core.runner import _GuardedRobot, _Stopped
+from . import jog, state
 
 SPEED_MAX = 0.25
 CAMERA_MESH = "nano-gl"
@@ -64,6 +66,9 @@ class SetupSession:
         self._logs = deque(maxlen=50)
         self._images: Dict[str, Tuple[int, bytes]] = {}
         self._img_n = 0
+        self._worker: Optional[threading.Thread] = None
+        self.guarded = None
+        self.mover = None
         self.mount = self._load_mount()
 
     # ---------- 공통 ----------
@@ -99,6 +104,9 @@ class SetupSession:
             self.log(f"{step} 저장")
 
     def close(self) -> None:
+        if self._worker is not None and self._worker.is_alive():
+            self.estop()
+            self.join(5.0)
         for dev in (self.robot, self.camera):
             if dev is not None:
                 try:
@@ -158,6 +166,8 @@ class SetupSession:
             self.log(f"연결 실패: {exc}")
             return False, str(exc)
         self.cfg = cfg
+        self.guarded = _GuardedRobot(self, self.robot)
+        self.mover = motion.Mover(self.guarded, stop_requested=self._stopping)
         self._save("connect")
         self._set("준비", "연결됨")
         try:
@@ -165,6 +175,88 @@ class SetupSession:
         except Exception as exc:                            # 사진은 보조 정보: 연결은 유지
             self.log(f"카메라 사진 실패: {exc}")
         return True, "연결됨"
+
+    # ---------- 움직임 ----------
+    def _stopping(self) -> bool:
+        return self._stop_kind is not None
+
+    def _ready_to_move(self) -> Optional[str]:
+        """움직일 수 없으면 사유."""
+        if self.robot is None:
+            return "로봇이 연결되지 않았습니다"
+        if self._latched:
+            return "긴급정지 중입니다. 해제한 뒤 다시 하세요"
+        if self._state != "준비":
+            return f"이동 중이라 무시했습니다({self._state})"
+        return None
+
+    def _launch(self, fn, label: str) -> Tuple[bool, str]:
+        """작업 스레드에서 fn(). 정지·긴급정지·이동 이상이면 멈추고 사유를 남긴다."""
+        with self._lock:
+            why = self._ready_to_move()
+            if why:
+                return False, why
+            self._stop_kind = None
+            self._set("실행", label)
+            self._worker = threading.Thread(target=self._work, args=(fn, label), daemon=True)
+            self._worker.start()
+        return True, label
+
+    def _work(self, fn, label: str) -> None:
+        try:
+            fn()
+            done, reason = "준비", f"{label} 끝"
+        except (motion.Abort, _Stopped) as exc:
+            done, reason = "준비", str(exc) or "멈춤"
+            self.log(f"{label}: {reason}")
+        except Exception as exc:                    # 계산 오류 등: 멈추고 알린다
+            if self.robot is not None:
+                self.robot.stop()
+            done, reason = "준비", f"{label} 오류: {exc}"
+            self.log(reason)
+        with self._lock:
+            if self._stop_kind == "estop":
+                return                              # 긴급정지 상태 그대로
+            if self._stop_kind == "pause":
+                reason = self._reason
+            self._stop_kind = None
+            if self.robot is None or self.robot.state() is None:
+                done, reason = "연결 안 됨", "로봇 연결 끊김"
+            self._set(done, reason)
+
+    def _move_to(self, T) -> None:
+        self.mover.move(*hm.T_to_pose(T))
+
+    def _move_joint(self, q) -> None:
+        motion.move_joint_wait(self.guarded, q, stop_requested=self._stopping)
+
+    def _cmd_jog(self, args):
+        kind, axis, step = args.get("kind"), args.get("axis"), args.get("step")
+        if not jog.step_ok(kind, axis, step):
+            return False, f"조그 간격이 맞지 않습니다({kind} {axis} {step})"
+        why = self._ready_to_move()
+        if why:
+            return False, why
+        s = self.robot.state()
+        if s is None:
+            return False, "로봇 연결 끊김"
+        step = float(step)
+        if kind == "linear":
+            T = jog.linear_target(s, axis, step)
+            problems = jog.linear_problems(self.robot.model, s, T)
+            run = lambda: self._move_to(T)          # noqa: E731
+        else:
+            q = jog.joint_target(s, axis, step)
+            problems = jog.joint_problems(self.robot.model, q)
+            run = lambda: self._move_joint(q)       # noqa: E731
+        if problems:
+            return False, problems[0]
+        return self._launch(run, "조그")
+
+    def join(self, timeout: Optional[float] = None) -> None:
+        w = self._worker
+        if w is not None:
+            w.join(timeout)
 
     # ---------- 정지 ----------
     def pause(self, reason: str = "사람이 정지"):

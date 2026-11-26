@@ -88,13 +88,16 @@ def joint_steps(now, goal, step: float = JOINT_STEP) -> List[List[float]]:
     return [[a + v * k / n for a, v in zip(now, d)] for k in range(1, n + 1)]
 
 
-def move_joint_wait(robot, target):
+def move_joint_wait(robot, target, stop_requested=lambda: False):
     target = [float(v) for v in target]
     robot.events()
     robot.move_joint(target)
     start = last = time.monotonic()
     best = None
     while True:
+        if stop_requested():
+            robot.stop()
+            raise Abort("정지 요청으로 멈췄습니다")
         _raise_on_events(robot)
         s = robot.state()
         if s.warnings:
