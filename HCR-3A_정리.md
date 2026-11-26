@@ -361,6 +361,10 @@ d1 139.6, a2 201.0, a3 281.5, d4 148.6, d5 147.5, d6 152.5, 관절 원점 0.
 - (11-26) **trashsort 실물 연결 확인(움직이지 않음)**: `python -m trashsort --site sites/demo` → 로봇(속도 20%)·Mech-Eye 연결,
   빨간 "실물" 표시, 화면 플랜지·관절 = 펜던트, 3D 로봇·카메라 자세 = 실물. 통신 기록에 이동 명령 0개.
   - 서보가 꺼져 있으면 연결 단계에서 멈춤: 문구가 "서보(모터)가 꺼져 있습니다. 펜던트에서 서보를 켠 뒤 다시 실행하세요".
+- (11-26) **trashsort 현장 설정 도구 실물 확인**: `python -m trashsort setup --site sites/demo` → 1 연결, PC 조그(직선·관절 1mm·1°),
+  정지·긴급정지·해제 모두 정상(사용자 확인).
+  - 카메라를 찾을 때 Mech-Eye SDK가 "Failed to obtain the IP address of the computer Ethernet port connected to the device…"를
+    여러 번 출력함 = 카메라와 연결되지 않은 다른 네트워크 카드를 훑는 경고. 연결은 정상.
 
 ## 9. 다음 할 일 (11-21 정리, 위에서부터)
 
