@@ -134,3 +134,19 @@ class BuildTests(unittest.TestCase):
             with self.assertRaises(ConnectionError):
                 server.build(args)
         self.assertEqual(closed, [True])
+
+    def test_main_prints_run_warning(self):
+        """보고서가 없는 현장으로 운영을 켜면 경고 한 줄이 러너 기록에 남는다."""
+        import os
+        from unittest import mock
+        from trashsort.drivers import registry
+        from trashsort.drivers.hcr3a import HCR3A_MODEL
+        from trashsort.drivers.sim import ReplayCamera, SimRobot
+        from trashsort import config
+        site = os.path.join(os.path.dirname(__file__), "..", "sites", "demo")
+        replay = os.path.join(site, "replay")
+        args = server.parse_args(["--site", site])
+        real_load = config.load_site
+        with mock.patch.object(registry, "make_robot", return_value=SimRobot(HCR3A_MODEL)),                 mock.patch.object(registry, "make_camera", return_value=ReplayCamera(replay)),                 mock.patch.object(config, "load_site", lambda p, check_files=True: real_load(p, check_files=False)):
+            rn, _ = server.build(args)
+        self.assertTrue(any("설정 보고서가 없습니다" in line for line in rn.snapshot()["log"]), rn.snapshot()["log"])

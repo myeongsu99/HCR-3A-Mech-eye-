@@ -215,3 +215,30 @@ PANELS.workspace = (s) => {
   $("b-ws-save").disabled = corners.length !== 4 || s.table_z == null;
   showImage("workspace", "img-workspace");
 };
+
+// ---------- 6 확인 ----------
+$("b-va-photo").addEventListener("click", () => send("verify_a_photo"));
+$("b-va-ok").addEventListener("click", () => send("verify_a", { ok: true }));
+$("b-va-ng").addEventListener("click", () => send("verify_a", { ok: false }));
+$("b-vb-start").addEventListener("click", () => send("verify_b_start", { six_mm: parseFloat($("vb-six").value) }));
+$("b-vb-save").addEventListener("click", () => send("verify_b", { error_mm: parseFloat($("vb-mm").value) })
+  .then((j) => { if (j.ok) $("msg").textContent = j.message; }));
+$("b-vc-start").addEventListener("click", () => send("verify_c_start"));
+PANELS.verify = (s) => {
+  const v = s.verify || {}, ready = s.connected && s.state === "준비";
+  ["b-va-photo", "b-vb-start", "b-vc-start"].forEach((id) => { $(id).disabled = !ready; });
+  showImage("verify_a", "img-verify-a");
+  const sum = v.summary ? Object.entries(v.summary).map(([k, n]) => `${BIN_NAMES[k] || k} ${n}`).join(" · ") : "";
+  $("va-summary").textContent = (sum ? `찾은 것: ${sum}
+` : "") + `판정: ${v.a || "-"}`;
+  const c = v.c || {};
+  $("vc-result").textContent = Object.keys(BIN_NAMES).map((k) => `${BIN_NAMES[k]}: ${c[k] || "-"}`).join("
+");
+  const r = s.report;
+  $("report").innerHTML = r ? `<b>설정 보고서 (${r.date})</b>: <b style="color:${r.passed ? "var(--ok)" : "var(--stop)"}">` +
+    `${r.passed ? "합격" : "불합격"}</b>` + (r.reasons && r.reasons.length ? "
+" + r.reasons.join("
+") : "") +
+    `
+손눈 ${r.hand_eye ? r.hand_eye.spread_mm.toFixed(2) + "mm" : "-"} · 확인 b ${r.verify.b_mm != null ? r.verify.b_mm + "mm" : "-"}` : "설정 보고서 없음";
+};

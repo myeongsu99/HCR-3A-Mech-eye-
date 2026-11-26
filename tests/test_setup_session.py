@@ -361,5 +361,87 @@ class TeachSessionTests(SessionBase):
         self.assertIsNotNone(self.s.image("workspace"))
 
 
+class VerifySessionTests(SessionBase):
+    """1–5단계가 끝난 현장(데모 설정·보정)에서 6단계 확인."""
+    move_time = 0.0
+
+    def setUp(self):
+        import shutil
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = os.path.join(self.tmp.name, "demo_copy")
+        os.makedirs(self.folder)
+        self.model = os.path.join(self.tmp.name, "best.pt")
+        open(self.model, "w").close()
+        shutil.copy(os.path.join(REPO, "sites", "demo", "hand_eye.json"), self.folder)
+        with open(os.path.join(REPO, "sites", "demo", "site.json"), encoding="utf-8") as f:
+            site = json.load(f)
+        site["model"] = self.model
+        with open(os.path.join(self.folder, "site.json"), "w", encoding="utf-8") as f:
+            json.dump(site, f)
+        self.site = site
+        self.s = SetupSession(self.folder, sim=REPLAY)      # 합성 보정판 카메라
+        self.s.settle = 0.0
+        cam = {k: v for k, v in site["camera"].items() if k not in ("mount", "hand_eye")}
+        ok, msg = self.s.command("connect", {"site": site["site"], "robot": site["robot"], "camera": cam,
+                                             "model": self.model})
+        assert ok, msg
+        self.s.robot.move_time = 0.0
+
+    @property
+    def robot(self):
+        return self.s.robot
+
+    def idle(self, timeout=60.0):
+        return wait_for(lambda: self.s.snapshot()["state"] != "실행", timeout)
+
+    def test_verify_open_after_steps_1_to_5(self):
+        self.assertEqual(self.s.snapshot()["steps"]["verify"], "열림")
+
+    def test_verify_b_points_and_records(self):
+        ok, msg = self.s.command("verify_b_start", {"six_mm": 145.5})
+        self.assertTrue(ok, msg)
+        self.assertTrue(self.idle())
+        self.assertEqual(self.s.snapshot()["state"], "준비", self.s.snapshot()["reason"])
+        truth = json.load(open(os.path.join(REPLAY, "sim_truth.json"), encoding="utf-8"))
+        from trashsort.setup import teach
+        s = self.robot.state()
+        tip = teach.tool_tip(s.position, s.orientation, self.s.c)
+        o = np.array(truth["board_T"])[:3, 3]
+        self.assertLess(np.linalg.norm(tip[:2] - o[:2]), 1.5)
+        self.assertAlmostEqual(tip[2], o[2] + 50.0, delta=1.5)
+        self.assertTrue(self.s.command("verify_b", {"error_mm": 1.0})[0])
+        self.assertEqual(self.s.snapshot()["verify"]["b_mm"], 1.0)
+
+    def test_verify_b_refused_without_board(self):
+        self.s.camera.set_board = lambda on: None
+        ok, msg = self.s.command("verify_b_start", {"six_mm": 145.5})
+        self.assertFalse(ok)
+        self.assertIn("보정판", msg)
+        self.assertEqual(self.robot.moves, [])
+
+    def test_verify_c_rejected_bin_recorded(self):
+        self.robot.fail_next("move_linear 거부: singular point")
+        ok, msg = self.s.command("verify_c_start", {})
+        self.assertTrue(ok, msg)
+        self.assertTrue(self.idle(120.0))
+        c = self.s.snapshot()["verify"]["c"]
+        self.assertTrue(c["can"].startswith("거부"), c)
+        self.assertEqual(c["paper_cup"], "도착")
+        self.assertEqual(c["plastic_bottle"], "도착")
+        self.assertLess(np.linalg.norm(np.array(self.robot.state().position) - self.site["home"]["position"]), 2.0)
+
+    def test_all_checks_write_report(self):
+        from trashsort.setup import report
+        self.s._verify["a"] = "맞음"                        # a는 인식 모델이 필요 — 여기선 기록만
+        self.assertTrue(self.s.command("verify_b", {"error_mm": 1.0})[0])
+        self.assertTrue(self.s.command("verify_c_start", {})[0])
+        self.assertTrue(self.idle(120.0))
+        r = report.read(self.folder)
+        self.assertIsNotNone(r)
+        self.assertTrue(r["passed"], r["reasons"])
+        self.assertEqual(self.s.snapshot()["steps"]["verify"], "저장됨")
+        self.assertIsNone(report.run_warning(self.folder))
+
+
 if __name__ == "__main__":
     unittest.main()

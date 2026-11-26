@@ -17,7 +17,7 @@ from ..core import geometry as hm
 from ..core import kin, motion, vision
 from ..core.runner import _GuardedRobot, _Stopped
 from ..core import cell
-from . import board, handeye, jog, state, teach
+from . import board, checks, handeye, jog, report, state, teach
 
 SPEED_MAX = 0.25
 CAMERA_MESH = "nano-gl"
@@ -43,6 +43,11 @@ def default_connect(cfg: config.SiteConfig, sim: Optional[str]):
 
 def _jpeg(img) -> bytes:
     return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
+
+
+def _version() -> str:
+    from .. import __version__
+    return __version__
 
 
 def _now() -> str:
@@ -79,6 +84,7 @@ class SetupSession:
         self.c = cell.PickConfig(tip_offset=vision.TIP_OFFSET)
         self._ws = None                             # 5단계 사진: {"depth", "K", "T_cam", "table_z", "size"}
         self._outline = []                          # 마지막 사진의 작업대 위 테두리(3D)
+        self._verify = {"a": None, "b_mm": None, "c": None, "summary": None}
 
     # ---------- 공통 ----------
     def log(self, text: str) -> None:
@@ -504,6 +510,133 @@ class SetupSession:
         self._save("workspace")
         return True, f"집는 통 ({sb['x']}, {sb['y']}) {sb['deg']}°, {sb['w']} × {sb['l']}mm"
 
+    # ---------- 6 확인 ----------
+    def _verify_ready(self) -> Optional[str]:
+        why = self._need("verify")
+        if why:
+            return why
+        he = report._hand_eye(self.cfg)
+        if he is None or not he["passed"]:
+            return "손눈 보정이 불합격입니다. 2단계를 다시 하세요"
+        if not self._at_home(self.robot.state()):
+            return "먼저 홈으로 옮기세요"
+        return None
+
+    def _cmd_verify_a_photo(self, args):
+        why = self._verify_ready()
+        if why:
+            return False, why
+        from ..drivers.gripper import FakeGripper
+        c = cell.PickCell(self.robot, self.camera, FakeGripper(0.0), self.c, cell.bins_from_config(self.cfg.bins),
+                          self.cfg.home, self.mount, self.cfg.model, 0.5, log=self.log, home_joint=self.cfg.home_joint)
+
+        def run():
+            s = self.robot.state()
+            shot = c.shoot()
+            img, counts = checks.overlay(shot, np.asarray(self.camera.K, float), self._cam_pose(s), self.cfg.workspace)
+            self._put_image("verify_a", img)
+            with self._lock:
+                self._verify["summary"] = counts
+        return self._launch(run, "확인 a: 홈 사진 분석 중(약 15초)")
+
+    def _cmd_verify_a(self, args):
+        if self._need("verify"):
+            return False, self._need("verify")
+        self._verify["a"] = "맞음" if args.get("ok") else "다름"
+        self._finish_verify()
+        return True, f"확인 a: {self._verify['a']}"
+
+    def _cmd_verify_b_start(self, args):
+        spec = self._spec(args)
+        if spec is None:
+            return False, "보정판 칸 6개 길이(mm)를 60–300 사이로 입력하세요"
+        why = self._verify_ready() or self._ready_to_move()
+        if why:
+            return False, why
+        s = self.robot.state()
+        self._board_scene(True)
+        try:
+            frame = self.camera.capture()
+        finally:
+            self._board_scene(False)
+        origin = checks.board_origin(frame, spec, self.camera.K, self._cam_pose(s), getattr(self.camera, "dist", None))
+        if origin is None:
+            return False, "보정판을 찾지 못했습니다. 보정판을 작업대(카메라 아래)에 놓으세요"
+        pos, ori = checks.point_pose(origin, self.cfg.home[1], self.c)
+        steps = hm.interpolate(hm.pose_to_T(s.position, s.orientation), hm.pose_to_T(pos, ori), 0.0,
+                               motion.STEP_MM, motion.STEP_DEG)
+        for T in steps:
+            problems = jog.linear_problems(self.robot.model, s, T)
+            if problems:
+                return False, f"가리키는 자세로 갈 수 없습니다: {problems[0]}"
+
+        def run():
+            for T in steps:
+                self._move_to(T)
+            self.log(f"확인 b: 도구 끝이 보정판 모서리 ({', '.join(f'{v:.1f}' for v in origin)}) 위 "
+                     f"{checks.POINT_HOVER:.0f}mm — 자로 어긋남을 재어 입력하세요")
+        return self._launch(run, "확인 b: 가리키기")
+
+    def _cmd_verify_b(self, args):
+        if self._need("verify"):
+            return False, self._need("verify")
+        try:
+            mm = float(args.get("error_mm"))
+        except (TypeError, ValueError):
+            return False, "어긋남(mm)을 숫자로 입력하세요"
+        if not 0 <= mm < 1000:
+            return False, "어긋남(mm)을 0 이상으로 입력하세요"
+        self._verify["b_mm"] = mm
+        self._finish_verify()
+        return True, f"확인 b: {mm:.1f}mm " + ("합격" if mm <= checks.POINT_PASS_MM else "불합격")
+
+    def _cmd_verify_c_start(self, args):
+        why = self._verify_ready() or self._ready_to_move()
+        if why:
+            return False, why
+        bins = cell.bins_from_config(self.cfg.bins)
+        table_z = self.cfg.workspace["table"]["z"]
+        home_q = self.cfg.home_joint or self.robot.model.home_joint
+        home_T = hm.pose_to_T(*self.cfg.home)
+
+        def back_home():
+            s = self.robot.state()
+            for T in hm.interpolate(hm.pose_to_T(s.position, s.orientation), home_T, 0.0, motion.STEP_MM,
+                                    motion.STEP_DEG):
+                self._move_to(T)
+
+        def run():
+            result = {}
+            with self._lock:
+                self._verify["c"] = result
+            for cls in report.BIN_NAMES:
+                steps, problems = checks.visit_steps(cls, bins, self.cfg.workspace["source_bin"], table_z,
+                                                     self.cfg.home, self.c, self.mount, home_q, self.robot.model)
+                if problems:
+                    result[cls] = f"경로 문제: {problems[0]}"
+                    continue
+                try:
+                    for st in steps:
+                        for T in st.poses:
+                            self._move_to(T)
+                    result[cls] = "도착"
+                except motion.Rejected as exc:
+                    result[cls] = f"거부: {exc}"
+                    self.log(f"확인 c: {cls} 거부({exc}) → 홈으로")
+                    back_home()
+                self.log(f"확인 c: {cls} {result[cls]}")
+            self._finish_verify()
+        return self._launch(run, "확인 c: 담는 통 돌기")
+
+    def _finish_verify(self) -> None:
+        v = self._verify
+        if v["a"] is None or v["b_mm"] is None or v["c"] is None or len(v["c"]) < len(report.BIN_NAMES):
+            return
+        self._save("verify")
+        r = report.build(self.folder, self.cfg, self.st, v, _version())
+        report.write(self.folder, r)
+        self.log("설정 보고서: " + ("합격" if r["passed"] else "불합격 — " + r["reasons"][0]))
+
     def join(self, timeout: Optional[float] = None) -> None:
         w = self._worker
         if w is not None:
@@ -565,6 +698,7 @@ class SetupSession:
                     "handeye": self._handeye_snapshot(), "board": self._board_snapshot(),
                     "marks": {"lines": [self._outline]} if self._outline else None,
                     "table_z": None if self._ws is None else self._ws["table_z"],
+                    "verify": {k: v for k, v in self._verify.items()}, "report": report.read(self.folder),
                     "workspace": self.cfg.workspace,
                     "bins": {k: list(map(float, b["point"])) for k, b in self.cfg.bins.items() if "point" in b},
                     "meshes": {"robot": self.robot.model.name if self.robot is not None else "hcr3a",
