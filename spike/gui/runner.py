@@ -310,7 +310,7 @@ class Runner:
         self._wset("대기", f"{name}을 치워 주세요(공중 연습)")
         while True:
             self._sleep(self.wait_sec)
-            shot = self.cell.shoot()
+            shot = self.cell.look()                 # 가벼운 촬영(잡기 계획 없음): 확인 한 번 약 3초
             self._put_image("home", shot.view)
             if pp.removed(shot, g.cls, np.asarray(g.center)[:2]):
                 self.log(f"{name} 치움 확인")

@@ -226,6 +226,27 @@ class PickCellTests(unittest.TestCase):
         self.assertEqual(len(shot.objects), 2)
         self.assertEqual([c for c, _ in shot.objects], ["can", "can"])
 
+    def test_look_finds_objects_without_grasp_planning(self):
+        """11-26: 치웠는지 확인은 물건 자리만 필요 → 잡기 계획(충돌 검사 약 10초)을 하지 않는 촬영. 자리는 shoot와 같아야."""
+        from types import SimpleNamespace
+        from unittest import mock
+        import test_grasp_plan as tg
+        boxes = [tg.can_at(), tg.can_at(dy=150.0, lx=20.0, ly=20.0)]
+        depth, ids = tg.render_ids(boxes)
+        dets = [gp.Detection("can", 0.9, ids == 0), gp.Detection("can", 0.9, ids == 1)]
+        session = SimpleNamespace(status=lambda: SimpleNamespace(position=[0, 0, 0], orientation=[180, 0, 0],
+                                                                 joint=[0, 0, 0, 0, 0, 0]))
+        cam = SimpleNamespace(K=tg.K, capture_rgbd=lambda: (np.zeros(depth.shape + (3,), np.uint8), depth))
+        cell = pp.PickCell(session, cam, gr.FakeGripper(0.0), cfg(), pp.DEFAULT_BINS, "unused", 0.5,
+                           detect=lambda img, model, conf: dets, camera_T=lambda pos, ori, q6: tg.T_CAM)
+        full = cell.shoot()
+        with mock.patch.object(pp.gp, "plan", side_effect=AssertionError("잡기 계획을 하면 안 됨")):
+            quick = cell.look()
+        self.assertEqual(quick.grasps, [])
+        self.assertEqual([c for c, _ in quick.objects], ["can", "can"])
+        for (_, a), (_, b) in zip(quick.objects, full.objects):
+            self.assertLess(float(np.linalg.norm(np.asarray(a) - np.asarray(b))), 2.0)
+
 
 def tip_of(T, c=None):
     """플랜지 자세 → 손가락 끝 가운데(도구 축으로 tool_len)."""

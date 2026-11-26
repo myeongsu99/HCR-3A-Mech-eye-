@@ -49,6 +49,7 @@ class FakeCell:
         self.home_T = HOME_T
         self.gripper = SimpleNamespace(open=lambda w: None, close=lambda f: None)
         self.shoot_count = 0
+        self.look_count = 0
         self.session = None
 
     def at_home(self):
@@ -56,6 +57,10 @@ class FakeCell:
 
     def shoot(self):
         self.shoot_count += 1
+        return self.shots[0] if len(self.shots) == 1 else self.shots.pop(0)
+
+    def look(self):
+        self.look_count += 1
         return self.shots[0] if len(self.shots) == 1 else self.shots.pop(0)
 
     def plan(self, g, top):
@@ -222,6 +227,14 @@ class RunnerTests(unittest.TestCase):
         cell.session = s
         self.assertEqual(rn.Runner(lambda log: cell, s).snapshot()["source"], "실물")
         self.assertEqual(rn.Runner(lambda log: cell, s, source="가상").snapshot()["source"], "가상")
+
+    def test_removal_wait_uses_quick_look(self):
+        """치웠는지 확인은 가벼운 촬영(look)으로 — 전체 촬영(shoot)은 잡기 계획까지 해서 약 15초."""
+        self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
+        self.r.start()
+        self.assertTrue(wait_for(lambda: "치워" in self.r.snapshot()["reason"]))
+        self.assertTrue(wait_for(lambda: cell.look_count >= 2))
+        self.assertEqual(cell.shoot_count, 1)
 
     def test_snapshot_has_camera_frame(self):
         """카메라는 6축 하우징에 달려 있다: 화면 카메라 = 플랜지 · Rz(−sign·q6) · X(손눈 보정)."""

@@ -314,6 +314,7 @@ class Shot:
 
 
 REMOVED_RADIUS = 40.0
+LOOK_TABLE_STEP = 40        # look(): 작업대 면을 점 40개에 하나로 맞춤(0.3초, 7개에 하나와 0.1mm 차이, 11-26 --sim)
 
 
 def removed(shot: Shot, cls: str, xy, radius: float = REMOVED_RADIUS) -> bool:
@@ -360,17 +361,7 @@ class PickCell:
         if len(kept) < len(grasps):
             self.log(f"  담는 통 자리 안 {len(grasps) - len(kept)}개는 집지 않음")
         grasps = kept
-        tops = [np.nanpercentile(P[..., 2][d.mask & valid], 95) for d in dets if np.any(d.mask & valid)]
-        top = float(max(tops)) if tops else -math.inf
-        objects = []
-        for d in dets:
-            if not d.mask.any():
-                continue
-            v, u = np.nonzero(d.mask)
-            seed = gp.footprint_xy(d.mask, self.cam.K, T_cam, 0.0).mean(axis=0)
-            tz = gp.table_z_at(table, *seed)
-            r = gp.SHAPES[d.cls].radius if d.cls in gp.SHAPES else 0.0
-            objects.append((d.cls, gp.footprint_xy(d.mask, self.cam.K, T_cam, tz + r).mean(axis=0)))
+        top, objects = self._objects(dets, T_cam, table, P, valid)
         self.log(f"검출 {len(dets)}개, 잡기 {len(grasps)}개, 가장 높은 물건 윗면 z {top:.0f}")
         for n, g in enumerate(grasps, 1):
             tilt = f" 기울임 {g.tilt:+.0f}°" if g.tilt else ""
@@ -378,6 +369,29 @@ class PickCell:
         for i, why in rejected:
             self.log(f"  x {dets[i].cls}: {why}")
         return Shot(gv.draw_grasps(img, dets, grasps, rejected, self.cam.K, T_cam, self.spec), grasps, top, objects)
+
+    def _objects(self, dets, T_cam, table, P, valid):
+        """→ (가장 높은 물건 윗면 z, [(종류, 베이스 xy)]) — 잡기 후보가 없는 물건도 포함."""
+        tops = [np.nanpercentile(P[..., 2][d.mask & valid], 95) for d in dets if np.any(d.mask & valid)]
+        objects = []
+        for d in dets:
+            if not d.mask.any():
+                continue
+            seed = gp.footprint_xy(d.mask, self.cam.K, T_cam, 0.0).mean(axis=0)
+            tz = gp.table_z_at(table, *seed)
+            r = gp.SHAPES[d.cls].radius if d.cls in gp.SHAPES else 0.0
+            objects.append((d.cls, gp.footprint_xy(d.mask, self.cam.K, T_cam, tz + r).mean(axis=0)))
+        return (float(max(tops)) if tops else -math.inf), objects
+
+    def look(self) -> Shot:
+        """치웠는지 확인용 가벼운 촬영(약 1초): 검출과 물건 자리만, 잡기 계획(충돌 검사 약 10초)은 안 함. grasps는 빈 목록."""
+        import find_objects as fo
+        import grasp_view as gv
+        img, depth, T_cam, P, valid = self._capture()
+        table = fo.fit_table(P[valid][::LOOK_TABLE_STEP])
+        dets = self.detect(img, self.model, self.conf)
+        top, objects = self._objects(dets, T_cam, table, P, valid)
+        return Shot(gv.draw_grasps(img, dets, [], [], self.cam.K, T_cam, self.spec), [], top, objects)
 
     def plan(self, g: gp.Grasp, top: float):
         return pick_sequence(g, self.home_T, self.bins, self.c, top, self.mount, self.session.status().joint[5])
