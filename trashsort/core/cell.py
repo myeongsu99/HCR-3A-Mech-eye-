@@ -171,7 +171,7 @@ def tool_T(p, rz: float, yaw: float, tilt: float, c: PickConfig) -> np.ndarray:
 
 
 def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: PickConfig, object_top: float,
-                  mount=None, q6_home: float = HOME_Q6, model: RobotModel = HCR3A_MODEL):
+                  mount=None, q6_home: float = HOME_Q6, model: RobotModel = HCR3A_MODEL, q_start=None):
     """→ (단계들, 범위 문제). object_top = 장면에서 가장 높은 물건 윗면(베이스 z)."""
     home_pos, home_ori = hm.T_to_pose(home_T)
     rz_g = gp.yaw_to_rz(g.yaw, round(home_ori[2], 6))
@@ -250,7 +250,7 @@ def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: Pick
         steps.append(around(above, home_T, "홈으로"))
     poses = [T for s in steps if s.kind == "move" for T in s.poses]
     labels = [s.label for s in steps if s.kind == "move" for _ in s.poses]
-    return steps, path_problems(poses, list(home_pos), labels=labels, model=model)
+    return steps, path_problems(poses, list(home_pos), q_start=q_start, labels=labels, model=model)
 
 
 @dataclass
@@ -277,7 +277,8 @@ class PickCell:
     home = (position, orientation), mount = (X, sign), out_dir가 있으면 확인 사진을 저장한다."""
 
     def __init__(self, robot, camera, gripper, c: PickConfig, bins: Dict[str, Bin], home, mount, model_path: str,
-                 conf: float, detect=None, camera_T=None, log=print, out_dir: Optional[str] = None):
+                 conf: float, detect=None, camera_T=None, log=print, out_dir: Optional[str] = None,
+                 home_joint: Optional[List[float]] = None):
         self.robot, self.cam, self.gripper, self.c, self.bins = robot, camera, gripper, c, bins
         self.model_path, self.conf, self.log, self.out_dir = model_path, conf, log, out_dir
         self.detect = detect or vision.detect
@@ -285,6 +286,7 @@ class PickCell:
         self.camera_T = camera_T or (lambda pos, ori, q6: vision.camera_T(pos, ori, q6, self.mount))
         self.home = (list(home[0]), list(home[1]))
         self.home_T = hm.pose_to_T(*self.home)
+        self.home_joint = list(home_joint) if home_joint is not None else None
         self.spec = gp.GripperSpec()
         self.last_count: Dict[str, int] = {}
 
@@ -339,8 +341,8 @@ class PickCell:
         return Shot(vision.draw_grasps(img, dets, [], [], self.cam.K, T_cam, self.spec), [], top, objects)
 
     def plan(self, g: gp.Grasp, top: float):
-        return pick_sequence(g, self.home_T, self.bins, self.c, top, self.mount, self.robot.state().joint[5],
-                             self.robot.model)
+        q = list(self.robot.state().joint)
+        return pick_sequence(g, self.home_T, self.bins, self.c, top, self.mount, q[5], self.robot.model, q_start=q)
 
     def look_in_bin(self, cls: str) -> dict:
         """확인 자세에서 한 장: 통 안 종류별 개수 → 판정. 뎁스가 없는 물건은 화면 무게중심 광선을 통 바닥 + 30에 맞춤.

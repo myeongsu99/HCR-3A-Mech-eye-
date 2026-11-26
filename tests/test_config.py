@@ -42,6 +42,31 @@ class ConfigTests(unittest.TestCase):
         os.chdir(self.cwd)
         self.tmp.cleanup()
 
+    def test_partial_reads_incomplete_site(self):
+        with open(os.path.join(self.folder, "site.json"), "w", encoding="utf-8") as f:
+            json.dump({"site": "new", "robot": {"driver": "hcr3a"}}, f)
+        cfg = config.load_site(self.folder, partial=True)
+        self.assertEqual(cfg.site, "new")
+        self.assertEqual(cfg.robot["driver"], "hcr3a")
+        self.assertEqual(cfg.bins, {})
+        self.assertIsNone(cfg.home)
+
+    def test_partial_false_still_requires_keys(self):
+        with open(os.path.join(self.folder, "site.json"), "w", encoding="utf-8") as f:
+            json.dump({"site": "new", "robot": {"driver": "hcr3a"}}, f)
+        with self.assertRaises(config.ConfigError) as cm:
+            config.load_site(self.folder)
+        self.assertIn("camera", str(cm.exception))
+
+    def test_home_joint_round_trip(self):
+        write_site(self.folder)
+        self.assertIsNone(config.load_site(self.folder).home_joint)
+        write_site(self.folder, home=dict(HOME, joint=[1, 2, 3, 4, 5, 6]))
+        cfg = config.load_site(self.folder)
+        self.assertEqual(cfg.home_joint, [1, 2, 3, 4, 5, 6])
+        config.save_site(cfg)
+        self.assertEqual(config.load_site(self.folder).home_joint, [1, 2, 3, 4, 5, 6])
+
     def test_loads_demo_shape(self):
         write_site(self.folder)
         cfg = config.load_site(self.folder)

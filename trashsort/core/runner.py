@@ -330,7 +330,8 @@ class Runner:
         problems, _ = kin.check_poses(self.robot.model, steps, s.joint, kin.LINEAR_JOINT_STEP)
         if problems:                                # 직선이 안 되면 관절로(한 번에 20° 이하) 뒤 직선 마무리
             self.log(f"홈: 직선 안 됨({problems[0]}) → 관절 이동")
-            for q in motion.joint_steps(s.joint, self.robot.model.home_joint):
+            home_q = getattr(self.cell, "home_joint", None) or self.robot.model.home_joint
+            for q in motion.joint_steps(s.joint, home_q):
                 self._check()
                 motion.move_joint_wait(self.guarded, q)
             s = self.robot.state()

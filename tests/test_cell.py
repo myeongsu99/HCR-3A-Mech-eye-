@@ -245,6 +245,23 @@ class PickCellTests(unittest.TestCase):
                              detect=lambda img, model, conf: dets, camera_T=lambda pos, ori, q6: tg.T_CAM,
                              log=lambda *a: None)
 
+    def test_plan_checks_from_current_joint(self):
+        """경로 검사의 시작 관절 = 계획할 때 로봇의 지금 관절(모델의 고정 홈 관절이 아니라)."""
+        from unittest import mock
+        c = self.cell([], np.zeros((4, 4)))
+        q = list(HCR3A_MODEL.home_joint)
+        q[0] += 3.0
+        c.robot = SimRobot(HCR3A_MODEL, joint=q)
+        seen = {}
+        real = cell.path_problems
+
+        def spy(poses, home, q_start=None, **kw):
+            seen["q"] = q_start
+            return real(poses, home, q_start=q_start, **kw)
+        with mock.patch.object(cell, "path_problems", spy):
+            c.plan(CAN, 40.0)
+        np.testing.assert_allclose(seen["q"], q, atol=1e-6)
+
     def scene(self):
         boxes = [tg.can_at(), tg.can_at(dy=150.0, lx=20.0, ly=20.0)]
         depth, ids = tg.render_ids(boxes)

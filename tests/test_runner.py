@@ -275,6 +275,21 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("종이컵 집어서", log)
         self.assertIn("가상", log)
 
+    def test_run_home_uses_site_home_joint(self):
+        """팔을 세운 자세에서 홈으로: 관절 이동 목표는 현장 설정의 홈 관절(cell.home_joint)."""
+        q_site = list(HCR3A_MODEL.home_joint)
+        q_site[5] += 5.0
+        self.r, s, cell_ = make([shot([])], {}, joint=[0.0, -90.0, 90.0, -90.0, -90.0, 0.0])
+        cell_.home_joint = q_site
+        targets = []
+        orig = s.move_joint
+        s.move_joint = lambda q: (targets.append(list(q)), orig(q))[1]
+        ok, _ = self.r.go_home()
+        self.assertTrue(ok)
+        self.assertTrue(wait_for(lambda: self.r.snapshot()["state"] == "준비", 30.0), self.r.snapshot()["reason"])
+        self.assertTrue(targets, "관절 이동이 없었음")
+        np.testing.assert_allclose(targets[-1], q_site, atol=1e-6)
+
     def test_disconnected_robot_refuses_start(self):
         robot = SimpleNamespace(state=lambda: None, model=HCR3A_MODEL, stop=lambda: None, events=lambda: [])
         cell = FakeCell([shot([])], {})

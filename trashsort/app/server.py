@@ -155,7 +155,7 @@ def build(args):
     bins = cell.bins_from_config(cfg.bins)
     out_dir = cfg.path("output")
     factory = lambda log: cell.PickCell(robot, cam, gripper, c, bins, cfg.home, mount, cfg.model, 0.5,  # noqa: E731
-                                        log=log, out_dir=out_dir)
+                                        log=log, out_dir=out_dir, home_joint=cfg.home_joint)
     rn = runner.Runner(factory, robot, source="가상" if sim else "실물", mount=mount, workspace=cfg.workspace)
     return rn, (robot, cam)
 
