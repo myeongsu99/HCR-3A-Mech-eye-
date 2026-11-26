@@ -18,7 +18,7 @@ def _from_site(folder: str) -> dict:
     try:
         cfg = config.load_site(folder, check_files=False, partial=True)
     except config.ConfigError:
-        return {"saved": saved, "stale": []}
+        return {"saved": saved, "stale": [], "draft": []}
     if cfg.robot and cfg.camera and cfg.model:
         saved["connect"] = EXISTING
     if cfg.camera.get("hand_eye") and os.path.isfile(cfg.path(cfg.camera["hand_eye"])):
@@ -29,7 +29,7 @@ def _from_site(folder: str) -> dict:
         saved["bins"] = EXISTING
     if cfg.workspace.get("table") and cfg.workspace.get("source_bin"):
         saved["workspace"] = EXISTING
-    return {"saved": saved, "stale": []}
+    return {"saved": saved, "stale": [], "draft": []}
 
 
 def load_state(folder: str) -> dict:
@@ -38,7 +38,7 @@ def load_state(folder: str) -> dict:
         return _from_site(folder)
     with open(path, encoding="utf-8") as f:
         st = json.load(f)
-    return {"saved": dict(st.get("saved", {})), "stale": list(st.get("stale", []))}
+    return {"saved": dict(st.get("saved", {})), "stale": list(st.get("stale", [])), "draft": list(st.get("draft", []))}
 
 
 def save_state(folder: str, st: dict) -> None:
@@ -53,7 +53,8 @@ def mark_saved(st: dict, step: str, now: str) -> dict:
         if dep in saved and dep not in stale:
             stale.append(dep)
     saved[step] = now
-    return {"saved": saved, "stale": sorted(stale, key=STEPS.index)}
+    draft = [d for d in st.get("draft", []) if d != step]       # 현장에서 저장하면 초안 표시는 지운다
+    return {"saved": saved, "stale": sorted(stale, key=STEPS.index), "draft": draft}
 
 
 def open_steps(st: dict) -> List[str]:
@@ -71,4 +72,6 @@ def label(st: dict, step: str) -> str:
         return "다시 확인 필요"
     if step in st["saved"]:
         return "저장됨"
-    return "열림" if step in open_steps(st) else "잠김"
+    if step not in open_steps(st):
+        return "잠김"
+    return "초안" if step in st.get("draft", []) else "열림"

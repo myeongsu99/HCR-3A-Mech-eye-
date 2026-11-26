@@ -39,6 +39,18 @@ class StateTests(unittest.TestCase):
         state.save_state(self.folder, st)
         self.assertEqual(state.load_state(self.folder), st)
 
+    def test_draft_label(self):
+        st = state.load_state(self.folder)
+        st["draft"] = ["home", "bins", "workspace"]
+        st = state.mark_saved(state.mark_saved(st, "connect", "t"), "handeye", "t")
+        self.assertEqual(state.label(st, "home"), "초안")
+        self.assertEqual(state.label(st, "bins"), "잠김")          # 앞 단계가 안 끝나면 잠김 그대로
+        st = state.mark_saved(st, "home", "t")
+        self.assertEqual(st["draft"], ["bins", "workspace"])
+        self.assertEqual(state.label(st, "bins"), "초안")
+        state.save_state(self.folder, st)
+        self.assertEqual(state.load_state(self.folder)["draft"], ["bins", "workspace"])
+
     def test_existing_complete_site_opens_as_saved(self):
         for name in ("site.json", "hand_eye.json"):
             shutil.copy(os.path.join(REPO, "sites", "demo", name), self.folder)

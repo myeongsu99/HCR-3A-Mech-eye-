@@ -1,4 +1,6 @@
 """배치 검토 세션: 화면 서버가 명령(review, save)을 넘기고 snapshot으로 그린다. 장비에 연결하지 않는다."""
+import json
+import os
 from collections import deque
 from datetime import datetime
 from typing import Tuple
@@ -46,6 +48,35 @@ class PlanSession:
             return False, str(exc)
         self._review()
         return True, self._reason
+
+    def _cmd_save(self, args):
+        """지정 폴더에 site.json 초안 + 검토 결과 + 설정 상태("초안")를 쓴다. 이미 설정된 현장에는 쓰지 않는다."""
+        from .. import config
+        from ..setup import state
+        folder = str(args.get("folder") or "").strip()
+        if not folder:
+            return False, "저장할 현장 폴더를 입력하세요"
+        folder = os.path.abspath(folder)
+        site_path = os.path.join(folder, config.FILENAME)
+        state_path = os.path.join(folder, state.FILENAME)
+        if os.path.isfile(state_path):
+            if state.load_state(folder)["saved"]:
+                return False, "이미 설정된 현장입니다"
+        elif os.path.isfile(site_path):
+            return False, "이미 설정된 현장입니다"
+        draft = lay.draft_site(self.layout, self.model)
+        os.makedirs(folder, exist_ok=True)
+        with open(site_path, "w", encoding="utf-8") as f:
+            json.dump({"site": os.path.basename(folder), **draft}, f, ensure_ascii=False, indent=1)
+        r = self.result
+        with open(os.path.join(folder, "layout_report.json"), "w", encoding="utf-8") as f:
+            json.dump({"date": datetime.now().isoformat(timespec="seconds"), "layout": lay.to_dict(self.layout),
+                       "result": {"passed": r["passed"], "items": r["items"], "timing": r.get("timing")}},
+                      f, ensure_ascii=False, indent=1)
+        steps = [s for s in ("home", "bins", "workspace") if s != "home" or "joint" in draft["home"]]
+        state.save_state(folder, {"saved": {}, "stale": [], "draft": steps})
+        self.log(f"초안 저장: {folder}")
+        return True, f"초안 저장: {folder}" + ("" if r["passed"] else " (검토 불합격 배치)")
 
     def estop(self):
         return False, "움직이는 장비 없음"

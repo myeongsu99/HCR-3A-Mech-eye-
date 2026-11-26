@@ -85,6 +85,7 @@ class SetupSession:
         self._ws = None                             # 5단계 사진: {"depth", "K", "T_cam", "table_z", "size"}
         self._outline = []                          # 마지막 사진의 작업대 위 테두리(3D)
         self._verify = {"a": None, "b_mm": None, "c": None, "summary": None}
+        self._taught = set()                        # 이번에 가르친 담는 통(초안 값만으로는 4단계를 저장하지 않음)
 
     # ---------- 공통 ----------
     def log(self, text: str) -> None:
@@ -419,6 +420,8 @@ class SetupSession:
 
     def _bins_complete(self) -> bool:
         ws = self.cfg.workspace
+        if "bins" in self.st.get("draft", []) and not set(cell.FORCE) <= self._taught:
+            return False
         return all(k in self.cfg.bins for k in cell.FORCE) and "bin_size" in ws and "bin_h" in ws
 
     def _cmd_teach_bin(self, args):
@@ -434,6 +437,7 @@ class SetupSession:
         if problems:
             return False, problems[0]
         self.cfg.bins[cls] = {"point": [round(float(v), 2) for v in b.point], "rz": round(b.rz, 2)}
+        self._taught.add(cls)
         self._save("bins" if self._bins_complete() else None)
         return True, f"{cls} 통 기록 ({', '.join(f'{v:.1f}' for v in b.point)})"
 

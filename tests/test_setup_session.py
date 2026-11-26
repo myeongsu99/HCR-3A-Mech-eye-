@@ -458,5 +458,57 @@ class VerifySessionTests(SessionBase):
         self.assertIsNone(report.run_warning(self.folder))
 
 
+class DraftSessionTests(SessionBase):
+    """배치 검토 초안 폴더에서 현장 설정."""
+    move_time = 0.0
+
+    def setUp(self):
+        import shutil
+        from trashsort.plan import layout
+        from trashsort.plan.session import PlanSession
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = os.path.join(self.tmp.name, "drafted")
+        ok, msg = PlanSession(layout.demo()).command("save", {"folder": self.folder})
+        assert ok, msg
+        self.model = os.path.join(self.tmp.name, "best.pt")
+        open(self.model, "w").close()
+        self.robots = []
+
+        def connect(cfg, sim):
+            r = SimRobot(HCR3A_MODEL, move_time=0.0)
+            self.robots.append(r)
+            return r, ReplayCamera(REPLAY)
+        self.s = SetupSession(self.folder, sim=REPLAY, connect=connect)
+        ok, msg = self.s.command("connect", self.connect_args())
+        assert ok, msg
+        shutil.copy(os.path.join(REPO, "sites", "demo", "hand_eye.json"), self.folder)
+        self.s.cfg.camera.update(mount="wrist+", hand_eye="hand_eye.json")
+        self.s.mount = self.s._load_mount()
+        self.s._save("handeye")
+
+    def test_draft_steps_shown(self):
+        steps = self.s.snapshot()["steps"]
+        self.assertEqual(steps["home"], "초안")
+        self.assertEqual(steps["bins"], "잠김")
+        self.assertEqual(len(self.s.snapshot()["bins"]), 3)        # 초안의 통 자리를 3D에 안내
+
+    def test_draft_bins_need_teaching(self):
+        from trashsort.core import cell, vision
+        self.assertTrue(self.s.command("set_home", {})[0])
+        self.assertEqual(self.s.snapshot()["steps"]["bins"], "초안")
+        c = cell.PickConfig(tip_offset=vision.TIP_OFFSET)
+        home = self.robot.state()
+        taught = []
+        for cls, b in json.load(open(os.path.join(self.folder, "site.json"), encoding="utf-8"))["bins"].items():
+            pos, ori = vision.pointing_pose(b["point"], c.tool_len, b["rz"], c.tip_offset)
+            self.robot.place(pos, ori)
+            self.assertTrue(self.s.command("teach_bin", {"cls": cls})[0])
+            taught.append(cls)
+            self.assertTrue(self.s.command("bin_dims", {"bin_size": 164, "bin_h": 100})[0])
+            want = "저장됨" if len(taught) == 3 else "초안"
+            self.assertEqual(self.s.snapshot()["steps"]["bins"], want, taught)
+        self.robot.place(home.position, home.orientation)
+
+
 if __name__ == "__main__":
     unittest.main()
