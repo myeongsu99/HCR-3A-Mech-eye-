@@ -1,0 +1,76 @@
+{
+ "site": "demo",
+ "robot": {
+  "driver": "hcr3a",
+  "host": "192.168.10.100",
+  "speed": 0.2,
+  "sdk_path": "C:/Users/135/Documents/GitHub/method.system_programming-hcr3a/hcr3a_remote"
+ },
+ "camera": {
+  "driver": "mecheye",
+  "mount": "wrist+",
+  "hand_eye": "hand_eye.json",
+  "user_set": "123"
+ },
+ "gripper": {
+  "driver": "fake"
+ },
+ "model": "../../spike/vision/runs/full_v2/weights/best.pt",
+ "home": {
+  "position": [
+   231.8879295134418,
+   -122.0545172127186,
+   395.0696236383869
+  ],
+  "orientation": [
+   -179.9919091552331,
+   0.0022390324401244427,
+   -110.6465193915357
+  ]
+ },
+ "bins": {
+  "can": {
+   "point": [
+    240.0,
+    -360.0,
+    135.0
+   ],
+   "rz": -110.65
+  },
+  "paper_cup": {
+   "point": [
+    80.0,
+    -280.0,
+    135.0
+   ],
+   "rz": -110.65
+  },
+  "plastic_bottle": {
+   "point": [
+    548.4,
+    -41.4,
+    135.0
+   ],
+   "rz": -110.65
+  }
+ },
+ "workspace": {
+  "table": {
+   "x0": -25,
+   "x1": 725,
+   "y0": 120,
+   "y1": -700,
+   "z": -13
+  },
+  "source_bin": {
+   "x": 326,
+   "y": -83,
+   "deg": 5.6,
+   "w": 204.8,
+   "l": 244.8,
+   "h": 80
+  },
+  "bin_size": 164,
+  "bin_h": 100
+ }
+}

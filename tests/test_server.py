@@ -1,0 +1,116 @@
+"""로컬 HTTP 서버: 화면 파일, 상태 흐름(SSE), 버튼 명령, 화면 연결 감시. 가짜 Runner로 시험."""
+import json
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+from trashsort.app import server
+
+
+class FakeRunner:
+    def __init__(self, state="준비"):
+        self.state = state
+        self.calls = []
+
+    def _rec(self, name):
+        self.calls.append((name, threading.current_thread().name))
+        return True, name
+
+    def start(self): return self._rec("start")
+    def pause(self, reason="사람이 정지"): return self._rec(f"pause:{reason}")
+    def resume(self): return self._rec("resume")
+    def go_home(self): return self._rec("home")
+    def estop(self): return self._rec("estop")
+    def reset(self): return self._rec("reset")
+
+    def snapshot(self):
+        return {"state": self.state, "reason": "", "log": []}
+
+    def image(self, name):
+        return b"\xff\xd8jpeg" if name == "home" else None
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        self.runner = FakeRunner()
+        self.httpd, self.app = server.make_server(self.runner, port=0, watchdog_sec=0.3)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.app.stop()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def post(self, body):
+        req = urllib.request.Request(self.base + "/cmd", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.loads(r.read())
+
+    def test_index_served(self):
+        with urllib.request.urlopen(self.base + "/", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertIn("text/html", r.headers["Content-Type"])
+
+    def test_events_stream_json(self):
+        with urllib.request.urlopen(self.base + "/events", timeout=5) as r:
+            self.assertIn("text/event-stream", r.headers["Content-Type"])
+            line = r.readline().decode()
+            self.assertTrue(line.startswith("data: "), line)
+            self.assertEqual(json.loads(line[6:])["state"], "준비")
+
+    def test_cmd_routes_and_returns_ok(self):
+        for cmd, name in (("start", "start"), ("pause", "pause:사람이 정지"), ("resume", "resume"),
+                          ("home", "home"), ("reset", "reset")):
+            self.assertEqual(self.post({"cmd": cmd}), {"ok": True, "message": name})
+        self.assertEqual([c for c, _ in self.runner.calls],
+                         ["start", "pause:사람이 정지", "resume", "home", "reset"])
+
+    def test_estop_bypasses_queue(self):
+        """긴급정지는 요청을 받은 스레드에서 바로 runner.estop() — 응답이 오기 전에 이미 불렸어야 한다."""
+        self.assertTrue(self.post({"cmd": "estop"})["ok"])
+        self.assertEqual(self.runner.calls[0][0], "estop")
+        self.assertNotEqual(self.runner.calls[0][1], threading.main_thread().name)
+
+    def test_no_client_pauses_running(self):
+        self.runner.state = "실행"
+        time.sleep(1.0)
+        self.assertIn("pause:화면 연결 끊김", [c for c, _ in self.runner.calls])
+
+    def test_connected_client_keeps_running(self):
+        with urllib.request.urlopen(self.base + "/events", timeout=5) as r:
+            r.readline()                                    # 화면이 먼저 붙은 뒤 실행
+            self.runner.state = "실행"
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 1.0:
+                r.readline()
+            self.assertNotIn("pause:화면 연결 끊김", [c for c, _ in self.runner.calls])
+
+    def test_unknown_cmd_400(self):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.post({"cmd": "jump"})
+        self.assertEqual(cm.exception.code, 400)
+
+    def test_image_and_missing_image(self):
+        with urllib.request.urlopen(self.base + "/img/home.jpg", timeout=5) as r:
+            self.assertEqual(r.headers["Content-Type"], "image/jpeg")
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(self.base + "/img/check.jpg", timeout=5)
+        self.assertEqual(cm.exception.code, 404)
+
+    def test_server_serves_models(self):
+        for path in ("/static/models/hcr3a/link0.stl", "/static/models/nano-gl/camera.stl", "/static/app.js"):
+            with urllib.request.urlopen(self.base + path, timeout=5) as r:
+                self.assertEqual(r.status, 200, path)
+
+    def test_static_path_traversal_refused(self):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(self.base + "/static/../server.py", timeout=5)
+        self.assertEqual(cm.exception.code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

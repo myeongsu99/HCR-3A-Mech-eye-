@@ -10,3 +10,6 @@ spike/vision/weights/
 spike/vision/data/
 spike/vision/runs/
 spike/point/output/
+sites/*/output/
+sites/*/logs/
+.superpowers/
