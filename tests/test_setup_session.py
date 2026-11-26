@@ -2,6 +2,8 @@
 import json
 import os
 import tempfile
+
+import numpy as np
 import time
 import unittest
 
@@ -261,6 +263,102 @@ class HandEyeSessionTests(SessionBase):
         self.assertIsNone(snap["handeye"]["result"])
         self.assertFalse(self.s.command("handeye_save", {})[0])
         self.assertFalse(os.path.isfile(os.path.join(self.folder, "hand_eye.json")))
+
+
+class TeachSessionTests(SessionBase):
+    """손눈 보정까지 끝난 현장(데모 보정 파일)에서 시작."""
+    move_time = 0.0
+
+    def setUp(self):
+        import shutil
+        from trashsort.setup import state as st_mod
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = os.path.join(self.tmp.name, "newsite")
+        os.makedirs(self.folder)
+        self.model = os.path.join(self.tmp.name, "best.pt")
+        open(self.model, "w").close()
+        shutil.copy(os.path.join(REPO, "sites", "demo", "hand_eye.json"), self.folder)
+        with open(os.path.join(self.folder, "site.json"), "w", encoding="utf-8") as f:
+            a = self.connect_args()
+            json.dump({"site": a["site"], "robot": a["robot"], "gripper": {"driver": "fake"}, "model": a["model"],
+                       "camera": dict(a["camera"], mount="wrist+", hand_eye="hand_eye.json")}, f)
+        st = st_mod.mark_saved(st_mod.mark_saved(st_mod.load_state(self.folder), "connect", "t"), "handeye", "t")
+        st_mod.save_state(self.folder, st)
+        self.robots = []
+
+        def connect(cfg, sim):
+            r = SimRobot(HCR3A_MODEL, move_time=self.move_time)
+            self.robots.append(r)
+            return r, ReplayCamera(REPLAY)
+        self.s = SetupSession(self.folder, sim=REPLAY, connect=connect)
+        ok, msg = self.s.command("connect", self.connect_args())
+        assert ok, msg
+
+    def idle(self, timeout=30.0):
+        return wait_for(lambda: self.s.snapshot()["state"] != "실행", timeout)
+
+    def test_reconnect_same_settings_keeps_later_steps(self):
+        self.assertEqual(self.s.snapshot()["steps"]["handeye"], "저장됨")
+        a = self.connect_args()
+        a["robot"]["host"] = "192.168.10.101"
+        self.assertTrue(self.s.command("connect", a)[0])
+        self.assertEqual(self.s.snapshot()["steps"]["handeye"], "다시 확인 필요")
+
+    def test_set_home_saves_joint(self):
+        ok, msg = self.s.command("set_home", {})
+        self.assertTrue(ok, msg)
+        home = self.site_json()["home"]
+        self.assertEqual(len(home["joint"]), 6)
+        self.assertEqual(self.s.snapshot()["steps"]["bins"], "열림")
+
+    def teach_bins(self):
+        from trashsort.core import cell, vision
+        c = cell.PickConfig(tip_offset=vision.TIP_OFFSET)
+        home = self.robot.state()
+        for cls, p in (("can", [240.0, -360.0, 135.0]), ("paper_cup", [80.0, -280.0, 135.0]),
+                       ("plastic_bottle", [548.4, -41.4, 135.0])):
+            pos, ori = vision.pointing_pose(p, c.tool_len, -110.65, c.tip_offset)
+            self.robot.place(pos, ori)
+            ok, msg = self.s.command("teach_bin", {"cls": cls})
+            self.assertTrue(ok, msg)
+            np.testing.assert_allclose(self.site_json()["bins"][cls]["point"], p, atol=0.05)
+        self.robot.place(home.position, home.orientation)
+
+    def test_teach_bin_and_dims_complete_step(self):
+        self.s.command("set_home", {})
+        self.teach_bins()
+        self.assertNotEqual(self.s.snapshot()["steps"]["bins"], "저장됨")
+        self.assertTrue(self.s.command("bin_dims", {"bin_size": 164, "bin_h": 100})[0])
+        self.assertEqual(self.s.snapshot()["steps"]["bins"], "저장됨")
+
+    def test_teach_bin_refused_when_unreachable(self):
+        from unittest import mock
+        from trashsort.setup import teach
+        self.s.command("set_home", {})
+        with mock.patch.object(teach, "bin_problems", lambda *a, **k: ["닿지 않음"]):
+            self.assertEqual(self.s.command("teach_bin", {"cls": "can"}), (False, "닿지 않음"))
+        self.assertNotIn("can", self.site_json().get("bins", {}))
+
+    def test_workspace_photo_requires_home(self):
+        self.s.command("set_home", {})
+        self.teach_bins()
+        self.s.command("bin_dims", {"bin_size": 164, "bin_h": 100})
+        p = list(self.robot.state().position)
+        self.robot.place([p[0] + 50.0, p[1], p[2]])
+        self.assertEqual(self.s.command("workspace_photo", {}), (False, "먼저 홈으로 옮기세요"))
+
+    def test_go_home_then_workspace(self):
+        self.s.command("set_home", {})
+        self.teach_bins()
+        self.s.command("bin_dims", {"bin_size": 164, "bin_h": 100})
+        p = list(self.robot.state().position)
+        self.robot.place([p[0] + 50.0, p[1], p[2]])
+        self.assertTrue(self.s.command("go_home", {})[0])
+        self.assertTrue(self.idle())
+        ok, msg = self.s.command("workspace_photo", {})
+        self.assertTrue(ok, msg)
+        self.assertIn("작업대", msg)
+        self.assertIsNotNone(self.s.image("workspace"))
 
 
 if __name__ == "__main__":

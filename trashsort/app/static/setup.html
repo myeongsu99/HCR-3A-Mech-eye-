@@ -142,9 +142,56 @@
         <button class="main" id="b-he-save" disabled>저장</button>
         <img class="shot" id="img-preview" alt="미리보기 없음">
       </div>
-      <div class="panel" data-panel="home"><h3>3 홈</h3></div>
-      <div class="panel" data-panel="bins"><h3>4 담는 통</h3></div>
-      <div class="panel" data-panel="workspace"><h3>5 작업대·집는 통</h3></div>
+      <div class="panel" data-panel="home">
+        <h3>3 홈</h3>
+        <p class="hint">조그로 집는 통 전체가 카메라 사진에 들어오는 자세에 둡니다. [사진 찍기]로 확인한 뒤
+          [지금 자세를 홈으로]를 누릅니다. 3D의 주황 테두리 = 사진에 들어오는 작업대 범위.</p>
+        <div class="grid2">
+          <button data-cmd="capture">사진 찍기</button>
+          <button id="b-set-home">지금 자세를 홈으로</button>
+        </div>
+        <div id="home-now" class="result"></div>
+        <img class="shot" id="img-home-cam" alt="사진 없음">
+      </div>
+      <div class="panel" data-panel="bins">
+        <h3>4 담는 통</h3>
+        <p class="hint">통마다 조그로 도구 끝(조그 막대 아래 숫자)을 물건을 놓을 점(통 가운데, 통 윗면보다 조금 위)에
+          두고 기록합니다. 홈에서 그 통까지 운영 경로로 갈 수 없으면 기록되지 않습니다.</p>
+        <div class="grid2">
+          <button data-bin="can">캔 통으로 기록</button>
+          <button data-bin="paper_cup">종이컵 통으로 기록</button>
+          <button data-bin="plastic_bottle">페트병 통으로 기록</button>
+          <button data-cmd="go_home">홈으로</button>
+        </div>
+        <div id="bins-now" class="result"></div>
+        <div class="grid2">
+          <div><label>담는 통 가로·세로 (mm)</label><input id="b-size" type="number" value="164"></div>
+          <div><label>담는 통 높이 (mm)</label><input id="b-h" type="number" value="100"></div>
+        </div>
+        <button class="main" id="b-bin-dims">통 크기 저장</button>
+      </div>
+      <div class="panel" data-panel="workspace">
+        <h3>5 작업대·집는 통</h3>
+        <p class="hint">① [홈으로] → ② [사진 찍기](작업대 높이 자동) → ③ 사진에서 집는 통 안쪽 바닥 모서리 네 곳을
+          차례로 클릭 → ④ 통 높이·작업대 크기 입력 → ⑤ [저장].</p>
+        <div class="grid2">
+          <button data-cmd="go_home">홈으로</button>
+          <button id="b-ws-photo">사진 찍기</button>
+        </div>
+        <div id="ws-z" class="hint">작업대 높이 -</div>
+        <div style="position:relative">
+          <img class="shot" id="img-workspace" alt="사진 없음" style="cursor:crosshair">
+          <canvas id="ws-canvas" style="position:absolute;left:0;top:8px;width:100%;pointer-events:none"></canvas>
+        </div>
+        <div class="grid2"><div class="hint" id="ws-n">모서리 0 / 4</div><button id="b-ws-clear">모서리 다시</button></div>
+        <label>집는 통 높이 (mm)</label><input id="ws-h" type="number" value="80">
+        <label>작업대 크기: x0, x1, y0, y1 (베이스 좌표 mm, 3D 그림용)</label>
+        <div class="grid2">
+          <input id="ws-x0" type="number" value="-25"><input id="ws-x1" type="number" value="725">
+          <input id="ws-y0" type="number" value="120"><input id="ws-y1" type="number" value="-700">
+        </div>
+        <button class="main" id="b-ws-save">저장</button>
+      </div>
       <div class="panel" data-panel="verify"><h3>6 확인</h3></div>
     </div>
 

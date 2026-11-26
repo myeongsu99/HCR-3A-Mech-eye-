@@ -51,6 +51,16 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.bins, {})
         self.assertIsNone(cfg.home)
 
+    def test_partial_empty_values_not_shared(self):
+        with open(os.path.join(self.folder, "site.json"), "w", encoding="utf-8") as f:
+            json.dump({"site": "new"}, f)
+        a = config.load_site(self.folder, partial=True)
+        a.bins["can"] = {"point": [1, 2, 3], "rz": 0}
+        a.workspace["bin_h"] = 100
+        b = config.load_site(self.folder, partial=True)
+        self.assertEqual(b.bins, {})
+        self.assertEqual(b.workspace, {})
+
     def test_partial_false_still_requires_keys(self):
         with open(os.path.join(self.folder, "site.json"), "w", encoding="utf-8") as f:
             json.dump({"site": "new", "robot": {"driver": "hcr3a"}}, f)

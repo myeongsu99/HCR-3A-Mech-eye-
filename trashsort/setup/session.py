@@ -16,7 +16,8 @@ from .. import config
 from ..core import geometry as hm
 from ..core import kin, motion, vision
 from ..core.runner import _GuardedRobot, _Stopped
-from . import board, handeye, jog, state
+from ..core import cell
+from . import board, handeye, jog, state, teach
 
 SPEED_MAX = 0.25
 CAMERA_MESH = "nano-gl"
@@ -75,6 +76,9 @@ class SetupSession:
         self.mount = self._load_mount()
         self.settle = 1.0                           # 도착 뒤 사진 찍기 전 기다림(초)
         self._he = {"done": 0, "total": 0, "result": None, "spec": None, "out_dir": None}
+        self.c = cell.PickConfig(tip_offset=vision.TIP_OFFSET)
+        self._ws = None                             # 5단계 사진: {"depth", "K", "T_cam", "table_z", "size"}
+        self._outline = []                          # 마지막 사진의 작업대 위 테두리(3D)
 
     # ---------- 공통 ----------
     def log(self, text: str) -> None:
@@ -170,10 +174,14 @@ class SetupSession:
             self._set("연결 안 됨", str(exc))
             self.log(f"연결 실패: {exc}")
             return False, str(exc)
+        def key(c):
+            cam = {k: v for k, v in c.camera.items() if k not in ("mount", "hand_eye")}
+            return (c.site, c.robot, cam, os.path.normcase(c.model))
+        changed = "connect" not in self.st["saved"] or key(cfg) != key(self.cfg)
         self.cfg = cfg
         self.guarded = _GuardedRobot(self, self.robot)
         self.mover = motion.Mover(self.guarded, stop_requested=self._stopping)
-        self._save("connect")
+        self._save("connect" if changed else None)      # 같은 설정으로 다시 연결하면 뒤 단계는 그대로
         self._set("준비", "연결됨")
         try:
             self._put_image("camera", self.camera.capture().rgb)
@@ -361,6 +369,141 @@ class SetupSession:
         w, h = spec.size_mm
         return {"T": np.asarray(r["board_T"]).flatten().tolist(), "w": w, "h": h}
 
+    # ---------- 3 홈 · 4 담는 통 · 5 작업대 ----------
+    def _need(self, step: str) -> Optional[str]:
+        if step not in state.open_steps(self.st):
+            return "앞 단계를 먼저 저장하세요"
+        if self.robot is None:
+            return "로봇이 연결되지 않았습니다"
+        if self._state == "실행":
+            return "이동 중입니다"
+        if self.robot.state() is None:
+            return "로봇 연결 끊김"
+        return None
+
+    def _cam_pose(self, s):
+        return vision.camera_T(s.position, s.orientation, s.joint[5], self.mount) if self.mount else None
+
+    def _cmd_capture(self, args):
+        if self.camera is None:
+            return False, "카메라가 연결되지 않았습니다"
+        f = self.camera.capture()
+        self._put_image("camera", f.rgb)
+        s = self.robot.state() if self.robot is not None else None
+        T = self._cam_pose(s) if s is not None else None
+        if T is not None:
+            z = self.cfg.workspace.get("table", {}).get("z", -13.0)
+            self._outline = teach.photo_outline(self.camera.K, (f.rgb.shape[1], f.rgb.shape[0]), T, z)
+        return True, "사진"
+
+    def _cmd_set_home(self, args):
+        why = self._need("home")
+        if why:
+            return False, why
+        s = self.robot.state()
+        problems = teach.home_problems(self.robot.model, s, self.mount)
+        if problems:
+            return False, problems[0]
+        self.cfg.home = (list(map(float, s.position)), list(map(float, s.orientation)))
+        self.cfg.home_joint = list(map(float, s.joint))
+        self._save("home")
+        return True, "홈 저장"
+
+    def _bins_complete(self) -> bool:
+        ws = self.cfg.workspace
+        return all(k in self.cfg.bins for k in cell.FORCE) and "bin_size" in ws and "bin_h" in ws
+
+    def _cmd_teach_bin(self, args):
+        why = self._need("bins")
+        if why:
+            return False, why
+        cls = args.get("cls")
+        if cls not in cell.FORCE:
+            return False, f"모르는 통: {cls}"
+        s = self.robot.state()
+        b = cell.Bin(teach.tool_tip(s.position, s.orientation, self.c), float(s.orientation[2]))
+        problems = teach.bin_problems(self.robot.model, self.cfg.home, self.cfg.home_joint, cls, b, self.c, self.mount)
+        if problems:
+            return False, problems[0]
+        self.cfg.bins[cls] = {"point": [round(float(v), 2) for v in b.point], "rz": round(b.rz, 2)}
+        self._save("bins" if self._bins_complete() else None)
+        return True, f"{cls} 통 기록 ({', '.join(f'{v:.1f}' for v in b.point)})"
+
+    def _cmd_bin_dims(self, args):
+        try:
+            size, h = float(args.get("bin_size")), float(args.get("bin_h"))
+        except (TypeError, ValueError):
+            return False, "통 크기·높이를 숫자로 입력하세요"
+        if not (50 <= size <= 600 and 20 <= h <= 600):
+            return False, "통 크기 50–600mm, 높이 20–600mm"
+        self.cfg.workspace["bin_size"], self.cfg.workspace["bin_h"] = size, h
+        self._save("bins" if self._bins_complete() and "bins" in state.open_steps(self.st) else None)
+        return True, "통 크기 저장"
+
+    def _cmd_go_home(self, args):
+        if self.cfg.home is None:
+            return False, "홈이 아직 없습니다(3단계)"
+        why = self._ready_to_move()
+        if why:
+            return False, why
+        home_T = hm.pose_to_T(*self.cfg.home)
+        home_q = self.cfg.home_joint or self.robot.model.home_joint
+
+        def run():
+            s = self.robot.state()
+            steps = hm.interpolate(hm.pose_to_T(s.position, s.orientation), home_T, 0.0, motion.STEP_MM, motion.STEP_DEG)
+            problems, _ = kin.check_poses(self.robot.model, steps, s.joint, kin.LINEAR_JOINT_STEP)
+            if problems:                            # 직선이 안 되면 관절로(한 번에 20° 이하) 뒤 직선 마무리
+                self.log(f"홈: 직선 안 됨({problems[0]}) → 관절 이동")
+                for q in motion.joint_steps(s.joint, home_q):
+                    self._move_joint(q)
+                s = self.robot.state()
+                steps = hm.interpolate(hm.pose_to_T(s.position, s.orientation), home_T, 0.0,
+                                       motion.STEP_MM, motion.STEP_DEG)
+            for T in steps:
+                self._move_to(T)
+        return self._launch(run, "홈으로")
+
+    def _at_home(self, s) -> bool:
+        return self.cfg.home is not None and math.dist(s.position, self.cfg.home[0]) <= cell.AT_HOME_MM
+
+    def _cmd_workspace_photo(self, args):
+        why = self._need("workspace")
+        if why:
+            return False, why
+        s = self.robot.state()
+        if not self._at_home(s):
+            return False, "먼저 홈으로 옮기세요"
+        f = self.camera.capture()
+        T = self._cam_pose(s)
+        try:
+            z = teach.table_z(f.depth, self.camera.K, T)
+        except ValueError as exc:
+            return False, f"작업대 면을 찾지 못했습니다: {exc}"
+        size = (f.rgb.shape[1], f.rgb.shape[0])
+        self._ws = {"depth": f.depth, "K": np.asarray(self.camera.K, float), "T_cam": T, "table_z": z, "size": size}
+        self._outline = teach.photo_outline(self.camera.K, size, T, z)
+        self._put_image("workspace", f.rgb)
+        return True, f"작업대 높이 {z:.1f}mm"
+
+    def _cmd_workspace_save(self, args):
+        why = self._need("workspace")
+        if why:
+            return False, why
+        if self._ws is None:
+            return False, "먼저 [사진 찍기]"
+        try:
+            sb = teach.source_bin_from_corners(args.get("corners") or [], self._ws["depth"], self._ws["K"],
+                                               self._ws["T_cam"], self._ws["table_z"])
+            sb["h"] = float(args.get("source_h"))
+            t = {k: float((args.get("table") or {})[k]) for k in ("x0", "x1", "y0", "y1")}
+        except (TypeError, ValueError, KeyError) as exc:
+            return False, f"입력을 확인하세요: {exc}"
+        t["z"] = round(self._ws["table_z"], 1)
+        self.cfg.workspace["table"], self.cfg.workspace["source_bin"] = t, sb
+        self._save("workspace")
+        return True, f"집는 통 ({sb['x']}, {sb['y']}) {sb['deg']}°, {sb['w']} × {sb['l']}mm"
+
     def join(self, timeout: Optional[float] = None) -> None:
         w = self._worker
         if w is not None:
@@ -420,6 +563,8 @@ class SetupSession:
                              "bins": self.cfg.bins, "workspace": self.cfg.workspace},
                     "log": list(self._logs), "images": {k: v[0] for k, v in self._images.items()},
                     "handeye": self._handeye_snapshot(), "board": self._board_snapshot(),
+                    "marks": {"lines": [self._outline]} if self._outline else None,
+                    "table_z": None if self._ws is None else self._ws["table_z"],
                     "workspace": self.cfg.workspace,
                     "bins": {k: list(map(float, b["point"])) for k, b in self.cfg.bins.items() if "point" in b},
                     "meshes": {"robot": self.robot.model.name if self.robot is not None else "hcr3a",
@@ -430,6 +575,7 @@ class SetupSession:
                         orientation=list(map(float, s.orientation)), joint=list(map(float, s.joint)),
                         frames=[F.flatten().tolist() for F in kin.link_frames(self.robot.model, s.joint)],
                         camera=self._camera_frame(s.joint),
+                        tool_tip=teach.tool_tip(s.position, s.orientation, self.c).tolist(),
                         home_mm=None if self.cfg.home is None else float(math.dist(s.position, self.cfg.home[0])))
         else:
             snap.update(servo=False, speed=None, warnings=[], position=None, orientation=None, joint=None,

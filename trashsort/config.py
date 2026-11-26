@@ -1,4 +1,5 @@
 """현장 설정(site.json): 현장마다 바뀌는 값을 한 파일에 모은다. 상대 경로는 site.json이 있는 폴더 기준."""
+import copy
 import json
 import os
 from dataclasses import dataclass
@@ -53,7 +54,7 @@ def load_site(path: str, check_files: bool = True, partial: bool = False) -> Sit
         if key not in raw:
             if not partial:
                 raise ConfigError(f"site.json의 {key}: 빠짐 ({file})")
-            raw[key] = EMPTY[key]
+            raw[key] = copy.deepcopy(EMPTY[key])    # 키마다 새 빈 값(같은 사전을 나눠 쓰지 않게)
     for part, names in DRIVERS.items():
         if partial and not raw[part]:
             continue

@@ -151,3 +151,67 @@ PANELS.handeye = (s) => {
   $("b-preview").disabled = !s.connected || moving;
   showImage("preview", "img-preview");
 };
+
+// ---------- 3 홈 ----------
+$("b-set-home").addEventListener("click", () => send("set_home"));
+PANELS.home = (s) => {
+  const h = s.site && s.site.home;
+  $("home-now").textContent = h ? `저장된 홈: (${fmt(h.position)}) / (${fmt(h.orientation)})` +
+    (s.home_mm != null ? `\n지금 자리에서 ${s.home_mm.toFixed(1)} mm` : "") : "저장된 홈 없음";
+  $("b-set-home").disabled = !(s.connected && s.state === "준비");
+  showImage("camera", "img-home-cam");
+};
+
+// ---------- 4 담는 통 ----------
+const BIN_NAMES = { can: "캔", paper_cup: "종이컵", plastic_bottle: "페트병" };
+document.querySelectorAll("button[data-bin]").forEach((btn) => btn.addEventListener("click", () =>
+  send("teach_bin", { cls: btn.dataset.bin }).then((j) => { if (j.ok) $("msg").textContent = j.message; })));
+$("b-bin-dims").addEventListener("click", () => send("bin_dims", { bin_size: parseFloat($("b-size").value), bin_h: parseFloat($("b-h").value) }));
+PANELS.bins = (s) => {
+  const bins = (s.site && s.site.bins) || {};
+  $("bins-now").textContent = Object.keys(BIN_NAMES).map((k) =>
+    `${BIN_NAMES[k]}: ${bins[k] ? `(${fmt(bins[k].point)}) rz ${bins[k].rz}` : "기록 안 됨"}`).join("\n");
+  document.querySelectorAll("button[data-bin]").forEach((btn) => { btn.disabled = !(s.connected && s.state === "준비"); });
+};
+
+// ---------- 5 작업대·집는 통 ----------
+let corners = [];
+function drawCorners() {
+  const img = $("img-workspace"), cv = $("ws-canvas");
+  if (!img.naturalWidth) return;
+  cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+  cv.style.height = img.clientHeight + "px";
+  const g = cv.getContext("2d");
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.strokeStyle = g.fillStyle = "#ff7a00"; g.lineWidth = 4; g.font = "bold 36px sans-serif";
+  corners.forEach(([u, v], i) => { g.beginPath(); g.arc(u, v, 10, 0, 7); g.fill(); g.fillText(String(i + 1), u + 14, v - 14); });
+  if (corners.length > 1) {
+    g.beginPath(); g.moveTo(...corners[0]);
+    corners.slice(1).forEach((p) => g.lineTo(...p));
+    if (corners.length === 4) g.closePath();
+    g.stroke();
+  }
+  $("ws-n").textContent = `모서리 ${corners.length} / 4`;
+}
+$("img-workspace").addEventListener("load", () => { corners = []; drawCorners(); });
+$("img-workspace").addEventListener("click", (e) => {      // 사진은 object-fit: contain — 실제 그림 영역으로 환산
+  const img = e.target, r = img.getBoundingClientRect();
+  const s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+  const ox = (r.width - img.naturalWidth * s) / 2, oy = (r.height - img.naturalHeight * s) / 2;
+  const u = (e.clientX - r.left - ox) / s, v = (e.clientY - r.top - oy) / s;
+  if (u < 0 || v < 0 || u > img.naturalWidth || v > img.naturalHeight || corners.length >= 4) return;
+  corners.push([Math.round(u), Math.round(v)]);
+  drawCorners();
+});
+$("b-ws-clear").addEventListener("click", () => { corners = []; drawCorners(); });
+$("b-ws-photo").addEventListener("click", () => send("workspace_photo").then((j) => { if (j.ok) $("msg").textContent = j.message; }));
+$("b-ws-save").addEventListener("click", () => send("workspace_save", {
+  corners, source_h: parseFloat($("ws-h").value),
+  table: { x0: parseFloat($("ws-x0").value), x1: parseFloat($("ws-x1").value), y0: parseFloat($("ws-y0").value), y1: parseFloat($("ws-y1").value) },
+}).then((j) => { if (j.ok) $("msg").textContent = j.message; }));
+PANELS.workspace = (s) => {
+  $("ws-z").textContent = s.table_z != null ? `작업대 높이 ${s.table_z.toFixed(1)} mm` : "작업대 높이 -";
+  $("b-ws-photo").disabled = !(s.connected && s.state === "준비");
+  $("b-ws-save").disabled = corners.length !== 4 || s.table_z == null;
+  showImage("workspace", "img-workspace");
+};
