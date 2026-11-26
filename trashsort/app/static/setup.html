@@ -128,7 +128,20 @@
         <button class="main" id="b-connect">연결 시험 · 저장</button>
         <img class="shot" id="img-camera" alt="카메라 사진 없음">
       </div>
-      <div class="panel" data-panel="handeye"><h3>2 손눈 보정</h3><p class="hint">다음 단계에서 채워집니다.</p></div>
+      <div class="panel" data-panel="handeye">
+        <h3>2 손눈 보정</h3>
+        <p class="hint">① 보정판(A4 인쇄)을 작업대에 놓습니다. ② 조그로 카메라를 보정판 위 300–450mm에 둡니다.
+          ③ [미리보기]로 코너가 12개 이상인지 봅니다. ④ [수집 시작]을 누르면 로봇이 16자세를 돌며 찍습니다(약 3분).</p>
+        <label>보정판 칸 6개 길이 (자로 잰 값, mm)</label><input id="h-six" type="number" step="0.5" value="145.5">
+        <div class="grid2">
+          <button id="b-preview">미리보기</button>
+          <button id="b-collect">수집 시작 (로봇 움직임)</button>
+        </div>
+        <div id="h-progress" class="hint">-</div>
+        <div id="h-result" class="result"></div>
+        <button class="main" id="b-he-save" disabled>저장</button>
+        <img class="shot" id="img-preview" alt="미리보기 없음">
+      </div>
       <div class="panel" data-panel="home"><h3>3 홈</h3></div>
       <div class="panel" data-panel="bins"><h3>4 담는 통</h3></div>
       <div class="panel" data-panel="workspace"><h3>5 작업대·집는 통</h3></div>

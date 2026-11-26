@@ -188,5 +188,80 @@ class JogSessionTests(SessionBase):
         self.assertEqual(self.s.snapshot()["state"], "긴급정지")
 
 
+class HandEyeSessionTests(SessionBase):
+    move_time = 0.0
+
+    def setUp(self):
+        self.robots = []
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = os.path.join(self.tmp.name, "newsite")
+        self.model = os.path.join(self.tmp.name, "best.pt")
+        open(self.model, "w").close()
+        self.s = SetupSession(self.folder, sim=REPLAY)     # 기본 연결: SimRobot + 합성 보정판 카메라
+        self.s.settle = 0.0
+        ok, msg = self.s.command("connect", self.connect_args())
+        assert ok, msg
+        self.s.robot.move_time = self.move_time
+
+    @property
+    def robot(self):
+        return self.s.robot
+
+    def idle(self, timeout=60.0):
+        return wait_for(lambda: self.s.snapshot()["state"] != "실행", timeout)
+
+    def test_preview_counts_corners(self):
+        ok, msg = self.s.command("board_preview", {"six_mm": 145.5})
+        self.assertTrue(ok, msg)
+        self.assertIn("코너", msg)
+        self.assertIsNotNone(self.s.image("preview"))
+        self.assertFalse(self.s.camera.board_on)
+
+    def test_start_refused_without_board(self):
+        self.s.camera.set_board = lambda on: None          # 보정판이 안 보이는 현장
+        ok, msg = self.s.command("handeye_start", {"six_mm": 145.5})
+        self.assertFalse(ok)
+        self.assertIn("코너", msg)
+        self.assertEqual(self.robot.moves, [])
+
+    def test_collect_then_save(self):
+        ok, msg = self.s.command("handeye_start", {"six_mm": 145.5})
+        self.assertTrue(ok, msg)
+        self.assertTrue(self.idle())
+        he = self.s.snapshot()["handeye"]
+        self.assertTrue(he["result"]["passed"], he)
+        self.assertEqual(he["done"], he["total"])
+        self.assertFalse(self.s.camera.board_on)
+        ok, msg = self.s.command("handeye_save", {})
+        self.assertTrue(ok, msg)
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "hand_eye.json")))
+        site = self.site_json()
+        self.assertEqual(site["camera"]["mount"], "wrist+")
+        self.assertEqual(site["camera"]["hand_eye"], "hand_eye.json")
+        self.assertEqual(self.s.snapshot()["steps"]["handeye"], "저장됨")
+        self.assertIsNotNone(self.s.snapshot()["camera"])
+
+    def test_jog_refused_during_collection(self):
+        self.robot.move_time = 0.2
+        self.assertTrue(self.s.command("handeye_start", {"six_mm": 145.5})[0])
+        ok, msg = self.s.command("jog", {"kind": "linear", "axis": "z", "step": 1})
+        self.assertFalse(ok)
+        self.assertIn("이동 중", msg)
+        self.s.estop()
+        self.assertTrue(self.idle(10.0))
+
+    def test_warning_mid_collection_aborts_without_result(self):
+        r = self.robot
+        r.on_move = lambda i, target: r.set_warning("연결 경고: 상태가 늦게 옵니다") if i == 4 else None
+        self.assertTrue(self.s.command("handeye_start", {"six_mm": 145.5})[0])
+        self.assertTrue(self.idle())
+        snap = self.s.snapshot()
+        self.assertEqual(snap["state"], "준비")
+        self.assertIn("연결 경고", snap["reason"])
+        self.assertIsNone(snap["handeye"]["result"])
+        self.assertFalse(self.s.command("handeye_save", {})[0])
+        self.assertFalse(os.path.isfile(os.path.join(self.folder, "hand_eye.json")))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ from .. import config
 from ..core import geometry as hm
 from ..core import kin, motion, vision
 from ..core.runner import _GuardedRobot, _Stopped
-from . import jog, state
+from . import board, handeye, jog, state
 
 SPEED_MAX = 0.25
 CAMERA_MESH = "nano-gl"
@@ -73,6 +73,8 @@ class SetupSession:
         self.guarded = None
         self.mover = None
         self.mount = self._load_mount()
+        self.settle = 1.0                           # 도착 뒤 사진 찍기 전 기다림(초)
+        self._he = {"done": 0, "total": 0, "result": None, "spec": None, "out_dir": None}
 
     # ---------- 공통 ----------
     def log(self, text: str) -> None:
@@ -256,6 +258,109 @@ class SetupSession:
             return False, problems[0]
         return self._launch(run, "조그")
 
+    # ---------- 2 손눈 보정 ----------
+    def _board_scene(self, on: bool) -> None:
+        """장비 없이(--sim): 합성 카메라에 보정판을 놓거나 치운다. 실물에서는 엔지니어가 보정판을 놓는다."""
+        fn = getattr(self.camera, "set_board", None)
+        if fn is not None:
+            fn(on)
+
+    def _spec(self, args):
+        try:
+            six = float(args.get("six_mm"))
+        except (TypeError, ValueError):
+            return None
+        return board.spec_from_six(six) if 60.0 <= six <= 300.0 else None
+
+    def _look_board(self, spec):
+        self._board_scene(True)
+        try:
+            f = self.camera.capture()
+        finally:
+            self._board_scene(False)
+        d = board.detect(f.rgb, spec, self.camera.K, getattr(self.camera, "dist", None))
+        img = f.rgb.copy()
+        for u, v in d.get("px", []):
+            cv2.circle(img, (int(u), int(v)), 6, (0, 200, 255), 2)
+        cv2.putText(img, f"corners {d['corners']}", (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 200, 255), 3)
+        self._put_image("preview", img)
+        return d
+
+    def _cmd_board_preview(self, args):
+        spec = self._spec(args)
+        if spec is None:
+            return False, "보정판 칸 6개 길이(mm)를 60–300 사이로 입력하세요"
+        if self.camera is None:
+            return False, "카메라가 연결되지 않았습니다"
+        d = self._look_board(spec)
+        ok = d["corners"] >= handeye.MIN_CORNERS
+        return True, f"코너 {d['corners']}개" + ("" if ok else f" — {handeye.MIN_CORNERS}개 이상 보이게 옮기세요")
+
+    def _cmd_handeye_start(self, args):
+        spec = self._spec(args)
+        if spec is None:
+            return False, "보정판 칸 6개 길이(mm)를 60–300 사이로 입력하세요"
+        why = self._ready_to_move()
+        if why:
+            return False, why
+        d = self._look_board(spec)
+        if d["corners"] < handeye.MIN_CORNERS:
+            return False, f"보정판 코너가 {d['corners']}개뿐입니다(최소 {handeye.MIN_CORNERS}). 보정판이 화면 가운데 오게 옮기세요"
+        out_dir = os.path.join(self.folder, "calib", datetime.now().strftime("%Y%m%d_%H%M%S"))
+        with self._lock:
+            self._he = {"done": 0, "total": 0, "result": None, "spec": spec, "out_dir": out_dir}
+
+        def progress(done, total):
+            with self._lock:
+                self._he["done"], self._he["total"] = done, total
+
+        def run():
+            self._board_scene(True)
+            try:
+                data = handeye.collect(self.robot, self.camera, spec, self.mover, out_dir, settle=self.settle,
+                                       log=self.log, progress=progress)
+            finally:
+                self._board_scene(False)
+            r = handeye.solve(data)
+            with self._lock:
+                self._he["result"] = r
+            self.log(f"손눈 보정: {r['mount']}, 흩어짐 {r['spread_mm']:.2f}mm / {r['spread_deg']:.2f}° "
+                     f"→ {'합격' if r['passed'] else '불합격'}")
+        return self._launch(run, "손눈 보정 수집")
+
+    def _cmd_handeye_save(self, args):
+        r = self._he["result"]
+        if r is None:
+            return False, "저장할 손눈 보정 결과가 없습니다. 먼저 수집하세요"
+        if self._state == "실행":
+            return False, "이동 중에는 저장할 수 없습니다"
+        handeye.write_hand_eye(os.path.join(self.folder, "hand_eye.json"), r)
+        handeye.write_hand_eye(os.path.join(self._he["out_dir"], "hand_eye_result.json"), r)
+        self.cfg.camera["mount"] = r["mount"]
+        self.cfg.camera["hand_eye"] = "hand_eye.json"
+        self.mount = self._load_mount()
+        self._save("handeye")
+        return True, "손눈 보정 저장" + ("" if r["passed"] else " (불합격 — 6단계 확인이 막힙니다)")
+
+    def _handeye_snapshot(self) -> dict:
+        he = self._he
+        r = he["result"]
+        out = {"done": he["done"], "total": he["total"], "result": None}
+        if r is not None:
+            pos, ori = hm.T_to_pose(r["X"])
+            out["result"] = {"mount": r["mount"], "method": r["method"], "spread_mm": r["spread_mm"],
+                             "spread_deg": r["spread_deg"], "passed": r["passed"], "samples": r["samples"],
+                             "position": pos, "orientation": ori,
+                             "worst": sorted(r["per_pose"], key=lambda p: -p["mm"])[:3]}
+        return out
+
+    def _board_snapshot(self):
+        r, spec = self._he["result"], self._he["spec"]
+        if r is None or spec is None:
+            return None
+        w, h = spec.size_mm
+        return {"T": np.asarray(r["board_T"]).flatten().tolist(), "w": w, "h": h}
+
     def join(self, timeout: Optional[float] = None) -> None:
         w = self._worker
         if w is not None:
@@ -314,6 +419,7 @@ class SetupSession:
                              {"position": self.cfg.home[0], "orientation": self.cfg.home[1]},
                              "bins": self.cfg.bins, "workspace": self.cfg.workspace},
                     "log": list(self._logs), "images": {k: v[0] for k, v in self._images.items()},
+                    "handeye": self._handeye_snapshot(), "board": self._board_snapshot(),
                     "workspace": self.cfg.workspace,
                     "bins": {k: list(map(float, b["point"])) for k, b in self.cfg.bins.items() if "point" in b},
                     "meshes": {"robot": self.robot.model.name if self.robot is not None else "hcr3a",

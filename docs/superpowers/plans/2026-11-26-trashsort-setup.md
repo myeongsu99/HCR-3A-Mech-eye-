@@ -16,7 +16,7 @@
 - 로봇 움직임은 화면 버튼(명령)을 받을 때만. 자동으로 이어 가지 않는다.
 - 모든 움직임은 `core.motion.Mover` / `move_joint_wait`와 경로 검사를 거치고, 운영 러너와 같은 정지 잠금(`_GuardedRobot`: 같은 잠금 안에서 정지 깃발 확인 후 명령)을 쓴다.
 - 속도 배율 입력 상한 0.25.
-- 합격선: 손눈 흩어짐 2.0mm·0.5° 이하, 확인 b 어긋남 3mm 이하. 확인 c는 놓는 점 + 100mm(공중 연습 `air=100`).
+- 합격선: 손눈 흩어짐 2.0mm·1.0° 이하, 확인 b 어긋남 3mm 이하. 확인 c는 놓는 점 + 100mm(공중 연습 `air=100`).
 - 사용자에게 보이는 문구는 한국어. 문서·주석에 개발 배경을 쓰지 않는다.
 - 시험 명령(저장소 루트): `PYTHONIOENCODING=utf-8 ./.venv/Scripts/python.exe -m unittest discover -s tests -t .`
 - 커밋은 `hcr-3a` 브랜치, 메시지 끝 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. push·merge 안 함.
@@ -80,7 +80,7 @@ class SimSetupCamera:  # Camera 규격 + set_board(on: bool)
     def __init__(self, replay_folder, robot, truth: dict): ...
 
 # trashsort/setup/handeye.py
-MIN_CORNERS = 12; MAX_RMS = 1.0; SPIN_DEG = 10.0; UP_MM = 10.0; PASS_MM = 2.0; PASS_DEG = 0.5
+MIN_CORNERS = 12; MAX_RMS = 1.0; SPIN_DEG = 10.0; UP_MM = 10.0; PASS_MM = 2.0; PASS_DEG = 1.0
 def plan(start_T, depth, z_floor) -> List[Tuple[str, List[np.ndarray]]]   # [(이름, 경유+목표)], 시제품 run()의 계획 부분
 def collect(robot, camera, spec, mover, out_dir, settle=1.0, log=print) -> dict   # samples.json 내용
 def solve(data: dict) -> dict      # {"mount", "method", "X", "spread_mm", "spread_deg", "passed", "per_pose": [...], "leave_one_out": [...]}

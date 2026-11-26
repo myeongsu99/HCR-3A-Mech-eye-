@@ -91,7 +91,7 @@ let first = true;
 es.onmessage = (e) => {
   $("conn").innerHTML = "<span>서버 연결됨</span>";
   render(JSON.parse(e.data));
-  if (first) { first = false; select("connect"); }
+  if (first) { first = false; select(location.hash.slice(1) || "connect"); }
 };
 es.onerror = () => {
   $("conn").innerHTML = '<span style="background:#fde2e2">서버 연결 끊김 — 서버 창을 확인하세요</span>';
@@ -125,3 +125,29 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "Space" && snap.state === "실행") { e.preventDefault(); send("stop"); return; }
   if (KEYS[e.key] && $("jog").contains(document.activeElement)) { e.preventDefault(); jog(KEYS[e.key]); }
 });
+
+// ---------- 2 손눈 보정 ----------
+$("b-preview").addEventListener("click", () => send("board_preview", { six_mm: parseFloat($("h-six").value) })
+  .then((j) => { if (j.ok) $("msg").textContent = j.message; }));
+$("b-collect").addEventListener("click", () => send("handeye_start", { six_mm: parseFloat($("h-six").value) }));
+$("b-he-save").addEventListener("click", () => send("handeye_save"));
+PANELS.handeye = (s) => {
+  const he = s.handeye || {};
+  const moving = s.state === "실행";
+  $("h-progress").textContent = he.total ? `진행 ${he.done} / ${he.total} 자세` : "-";
+  const r = he.result;
+  if (r) {
+    const worst = (r.worst || []).map((p) => `${p.name} ${p.mm.toFixed(2)}mm`).join(", ");
+    $("h-result").innerHTML = `장착: ${r.mount}   자세 ${r.samples}개
+` +
+      `흩어짐: ${r.spread_mm.toFixed(2)} mm / ${r.spread_deg.toFixed(2)}°  → ` +
+      `<b style="color:${r.passed ? "var(--ok)" : "var(--stop)"}">${r.passed ? "합격" : "불합격"}</b>
+` +
+      `카메라 위치(손 좌표): (${fmt(r.position)}) mm
+가장 벗어난 자세: ${worst}`;
+  } else $("h-result").textContent = "";
+  $("b-he-save").disabled = !r || moving;
+  $("b-collect").disabled = !(s.connected && s.state === "준비");
+  $("b-preview").disabled = !s.connected || moving;
+  showImage("preview", "img-preview");
+};
