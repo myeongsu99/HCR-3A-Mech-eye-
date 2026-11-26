@@ -229,16 +229,11 @@ PANELS.verify = (s) => {
   ["b-va-photo", "b-vb-start", "b-vc-start"].forEach((id) => { $(id).disabled = !ready; });
   showImage("verify_a", "img-verify-a");
   const sum = v.summary ? Object.entries(v.summary).map(([k, n]) => `${BIN_NAMES[k] || k} ${n}`).join(" · ") : "";
-  $("va-summary").textContent = (sum ? `찾은 것: ${sum}
-` : "") + `판정: ${v.a || "-"}`;
+  $("va-summary").textContent = (sum ? `찾은 것: ${sum}\n` : "") + `판정: ${v.a || "-"}`;
   const c = v.c || {};
-  $("vc-result").textContent = Object.keys(BIN_NAMES).map((k) => `${BIN_NAMES[k]}: ${c[k] || "-"}`).join("
-");
+  $("vc-result").textContent = Object.keys(BIN_NAMES).map((k) => `${BIN_NAMES[k]}: ${c[k] || "-"}`).join("\n");
   const r = s.report;
   $("report").innerHTML = r ? `<b>설정 보고서 (${r.date})</b>: <b style="color:${r.passed ? "var(--ok)" : "var(--stop)"}">` +
-    `${r.passed ? "합격" : "불합격"}</b>` + (r.reasons && r.reasons.length ? "
-" + r.reasons.join("
-") : "") +
-    `
-손눈 ${r.hand_eye ? r.hand_eye.spread_mm.toFixed(2) + "mm" : "-"} · 확인 b ${r.verify.b_mm != null ? r.verify.b_mm + "mm" : "-"}` : "설정 보고서 없음";
+    `${r.passed ? "합격" : "불합격"}</b>` + (r.reasons && r.reasons.length ? "\n" + r.reasons.join("\n") : "") +
+    `\n손눈 ${r.hand_eye ? r.hand_eye.spread_mm.toFixed(2) + "mm" : "-"} · 확인 b ${r.verify.b_mm != null ? r.verify.b_mm + "mm" : "-"}` : "설정 보고서 없음";
 };
