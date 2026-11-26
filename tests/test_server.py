@@ -114,3 +114,23 @@ class ServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BuildTests(unittest.TestCase):
+    def test_robot_closed_when_camera_fails(self):
+        """로봇에 연결한 뒤 카메라 연결이 실패하면 로봇 연결을 닫고 오류를 낸다(연결이 남아 프로그램이 안 끝나지 않게)."""
+        import os
+        from unittest import mock
+        from trashsort.drivers import registry
+        closed = []
+        robot = type("R", (), {"close": lambda self: closed.append(True), "set_speed": lambda self, f: None})()
+        site = os.path.join(os.path.dirname(__file__), "..", "sites", "demo")
+        args = server.parse_args(["--site", site])
+        from trashsort import config
+        real_load = config.load_site
+        with mock.patch.object(registry, "make_robot", return_value=robot), \
+                mock.patch.object(registry, "make_camera", side_effect=ConnectionError("카메라를 찾지 못했습니다")), \
+                mock.patch.object(config, "load_site", lambda p, check_files=True: real_load(p, check_files=False)):
+            with self.assertRaises(ConnectionError):
+                server.build(args)
+        self.assertEqual(closed, [True])

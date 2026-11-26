@@ -141,11 +141,15 @@ def build(args):
     cfg = config.load_site(args.site)
     sim = bool(args.sim)
     robot = registry.make_robot(cfg, sim)
-    if args.speed is not None and not sim:
-        robot.set_speed(args.speed)
-    cam = registry.make_camera(cfg, args.sim)
-    gripper = registry.make_gripper(cfg)
-    mount = vision.load_mount(cfg.path(cfg.camera["hand_eye"]))
+    try:
+        if args.speed is not None and not sim:
+            robot.set_speed(args.speed)
+        cam = registry.make_camera(cfg, args.sim)
+        gripper = registry.make_gripper(cfg)
+        mount = vision.load_mount(cfg.path(cfg.camera["hand_eye"]))
+    except Exception:
+        robot.close()                              # 연결이 남아 프로그램이 끝나지 않는 일이 없게
+        raise
     c = cell.PickConfig(air=100.0, tip_offset=tuple(vision.TIP_OFFSET))
     cell.check_mode(False, gripper)
     bins = cell.bins_from_config(cfg.bins)
