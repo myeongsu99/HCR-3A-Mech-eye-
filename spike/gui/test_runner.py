@@ -223,6 +223,40 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(rn.Runner(lambda log: cell, s).snapshot()["source"], "실물")
         self.assertEqual(rn.Runner(lambda log: cell, s, source="가상").snapshot()["source"], "가상")
 
+    def test_snapshot_has_camera_frame(self):
+        """카메라는 6축 하우징에 달려 있다: 화면 카메라 = 플랜지 · Rz(−sign·q6) · X(손눈 보정)."""
+        X = hm.pose_to_T([24.0, -93.0, -102.7], [-0.4, -5.7, -0.4])
+        s = sim.FakeSession(move_time=0.05)
+        cell = FakeCell([shot([])], {})
+        cell.session = s
+        snap = rn.Runner(lambda log: cell, s, mount=(X, 1)).snapshot()
+        q = snap["joint"]
+        want = hm.wrist_T(kin.link_frames(q)[6], q[5], 1) @ X
+        np.testing.assert_allclose(np.array(snap["camera"]).reshape(4, 4), want, atol=1e-6)
+        self.assertIsNone(rn.Runner(lambda log: cell, s).snapshot()["camera"])     # 손눈 보정 없음 → 안 그림
+
+    def test_reason_says_analysing_during_shot(self):
+        """11-26: 시작 뒤 사진 분석이 13~22초 — '찍는 중'만 보여서 안 움직이는 줄 알았다."""
+        self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
+        slow = cell.shoot
+        cell.shoot = lambda: (time.sleep(0.5), slow())[1]
+        self.r.start()
+        self.assertTrue(wait_for(lambda: "분석" in self.r.snapshot()["reason"], 0.4))
+
+    def test_virtual_counts_moved_object_as_removed(self):
+        """가상(--sim)은 같은 사진만 돌려줘 물건이 안 치워진다 → 옮긴 물건은 치운 것으로 치고 다음 물건으로."""
+        s = sim.FakeSession(move_time=0.02)
+        cell = FakeCell([shot([("can", 300, -80), ("paper_cup", 340, -60)])],
+                        {"can": (CYCLE, []), "paper_cup": (CYCLE, [])})
+        cell.session = s
+        self.r = rn.Runner(lambda log: cell, s, wait_sec=0.05, source="가상")
+        self.r.start()
+        self.assertTrue(wait_for(lambda: "집을 물건 없음" in self.r.snapshot()["reason"]))
+        log = " | ".join(self.r.snapshot()["log"])
+        self.assertIn("캔 집어서", log)
+        self.assertIn("종이컵 집어서", log)
+        self.assertIn("가상", log)
+
     def test_snapshot_has_frames_and_position(self):
         self.r, s, _ = make([shot([])], {})
         snap = self.r.snapshot()

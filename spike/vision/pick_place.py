@@ -313,7 +313,10 @@ class Shot:
     objects: List
 
 
-def removed(shot: Shot, cls: str, xy, radius: float = 40.0) -> bool:
+REMOVED_RADIUS = 40.0
+
+
+def removed(shot: Shot, cls: str, xy, radius: float = REMOVED_RADIUS) -> bool:
     """공중 연습: 방금 간 물건(종류 cls, 잡을 점 xy)을 사람이 치웠는지 = 같은 종류가 radius 안에 없음."""
     return not any(c == cls and float(np.hypot(*(np.asarray(p)[:2] - np.asarray(xy)[:2]))) <= radius
                    for c, p in shot.objects)

@@ -43,6 +43,20 @@ class MeshTests(unittest.TestCase):
         c = F6[:3, :3] @ v.mean(axis=0) + F6[:3, 3]
         self.assertLess(np.linalg.norm(c - kin.fk(kin.HOME_JOINT)[:3, 3]), 80.0)
 
+    def test_camera_mesh_in_optical_frame(self):
+        """camera.stl(tools/camera_to_mesh.py)은 카메라 좌표계 기준: z = 보는 방향, 원점 = 보는 축과 앞유리 면이 만나는 점.
+        11-26: 원점을 렌즈 중심(CAD 사각뿔 꼭짓점, 앞유리보다 20mm 안)에 두면 앞유리가 플랜지 면 뒤 82mm에 그려지는데,
+        실측은 약 105mm, 손눈 보정 원점은 102.7mm → 점구름 원점은 앞유리 면(제조사 시야 거리의 기준면)이다."""
+        p = os.path.join(MESHES, "camera.stl")
+        self.assertLessEqual(os.path.getsize(p), 1_048_576)
+        v = read_stl(p)
+        front = v[np.hypot(v[:, 0], v[:, 1]) < 15.0, 2].max()          # 보는 축 근처 앞면(축이 7° 기울어 모서리는 더 나옴)
+        self.assertGreater(front, -5.0)
+        self.assertLess(front, 5.0)
+        lo, hi = v.min(axis=0), v.max(axis=0)
+        self.assertTrue(lo[0] < 0 < hi[0] and lo[1] < 0 < hi[1])       # 렌즈가 몸통 앞면 안에
+        self.assertLess(hi[0] - lo[0], 200.0)                           # 몸통 폭 약 154mm(+선)
+
     def test_base_bottom_at_zero(self):
         v = read_stl(os.path.join(MESHES, "link0.stl"))
         self.assertGreaterEqual(v[:, 2].min(), -5.0)

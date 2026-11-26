@@ -60,8 +60,9 @@ class _GuardedSession:
 
 
 class Runner:
-    def __init__(self, cell_factory, session, wait_sec: float = WAIT_SEC, source: str = "실물"):
+    def __init__(self, cell_factory, session, wait_sec: float = WAIT_SEC, source: str = "실물", mount=None):
         self.session = session
+        self.mount = mount                          # (X, sign) 손눈 보정 → 화면에 카메라를 그림. None이면 안 그림
         self.source = source                        # "실물" | "가상"(--sim) — 화면에 크게 표시
         self.wait_sec = wait_sec
         self._lock = threading.RLock()
@@ -78,6 +79,7 @@ class Runner:
         self._bad = []
         self._images = {}
         self._img_n = 0
+        self._gone = []                             # 가상: 옮긴 물건 자리(같은 사진이라 실제로는 안 없어짐)
         self.guarded = _GuardedSession(self, session)
         self.mover = hc.Mover(self.guarded, stop_requested=lambda: self._stop_kind is not None)
 
@@ -121,6 +123,7 @@ class Runner:
                 return False, f"지금은 시작할 수 없음({self._state})"
             if not self.cell.at_home():
                 return False, "홈으로 먼저 옮기세요"
+            self._gone = []
         return self._launch(self._run_loop, "시작", ("준비",))
 
     def pause(self, reason: str = "사람이 정지"):
@@ -235,11 +238,11 @@ class Runner:
     def _run_loop(self) -> None:
         while True:
             self._check()
-            self._wset("실행", "찍는 중")
+            self._wset("실행", "홈 사진 찍고 분석 중(약 15초)")
             shot = self.cell.shoot()
             self._put_image("home", shot.view)
             chosen = None
-            for g in shot.grasps:
+            for g in self._not_gone(shot.grasps):
                 steps, problems = self.cell.plan(g, shot.top)
                 bad = []
                 if not problems:
@@ -290,9 +293,17 @@ class Runner:
             p["i"] += 1
             p["j"] = 0
 
+    def _not_gone(self, grasps):
+        return [g for g in grasps
+                if all(math.dist(np.asarray(g.center)[:2], xy) > pp.REMOVED_RADIUS for xy in self._gone)]
+
     def _after_cycle(self, g) -> None:
         with self._lock:
             self._pending = None
+        if self.source == "가상":                  # 저장된 사진은 안 바뀜 → 옮긴 물건은 치운 것으로 치고 다음 물건
+            self._gone.append(np.asarray(g.center, float)[:2].tolist())
+            self.log(f"가상: {NAMES.get(g.cls, g.cls)}을 치운 것으로 침(사진은 그대로)")
+            return
         if self.cell.c.air <= 0:                   # 실제 모드: 물건이 옮겨졌으니 바로 다음
             return
         name = NAMES.get(g.cls, g.cls)
@@ -336,6 +347,13 @@ class Runner:
         self.log("홈 도착")
 
     # ---------- 화면용 ----------
+    def _camera(self, joint):
+        """카메라 광학 좌표계(4×4 행 순서) = 플랜지 · Rz(−sign·q6) · X. 카메라는 6축 하우징에 달려 6축과 같이 돌지 않는다."""
+        if self.mount is None:
+            return None
+        X, sign = self.mount
+        return (hm.wrist_T(kin.link_frames(joint)[6], joint[5], sign) @ X).flatten().tolist()
+
     def snapshot(self) -> dict:
         s = self.session.status()
         view = self.session.view()
@@ -358,7 +376,8 @@ class Runner:
                         position=list(map(float, s.position)), orientation=list(map(float, s.orientation)),
                         joint=list(map(float, s.joint)),
                         home_mm=float(math.dist(s.position, self.cell.home[0])),
-                        frames=[F.flatten().tolist() for F in kin.link_frames(s.joint)])
+                        frames=[F.flatten().tolist() for F in kin.link_frames(s.joint)], camera=self._camera(s.joint))
         else:
-            snap.update(servo=False, speed=None, position=None, orientation=None, joint=None, home_mm=None, frames=[])
+            snap.update(servo=False, speed=None, position=None, orientation=None, joint=None, home_mm=None, frames=[],
+                        camera=None)
         return snap

@@ -60,6 +60,15 @@ for (let i = 0; i < 7; i++) {
     holder.add(new THREE.Mesh(geo, i % 2 ? robotMat : mat(0xc9ced4, { metalness: 0.15 })));
   });
 }
+// NANO-GL 카메라(tools/camera_to_mesh.py, 광학 좌표계 기준) — 6축 하우징에 달려 6축과 같이 돌지 않음
+const cameraHolder = new THREE.Group();
+cameraHolder.matrixAutoUpdate = false;
+cameraHolder.visible = false;
+scene.add(cameraHolder);
+loader.load("/static/meshes/camera.stl", (geo) => {
+  geo.computeVertexNormals();
+  cameraHolder.add(new THREE.Mesh(geo, mat(0x3d434a, { metalness: 0.3, roughness: 0.5 })));
+});
 const pathLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x1f6feb }));
 scene.add(pathLine);
 const badGroup = new THREE.Group();
@@ -81,6 +90,10 @@ resize();
 function drawRobot(frames) {
   if (!frames || frames.length !== 7) return;
   frames.forEach((f, i) => { links[i].matrix.set(...f); links[i].matrixWorldNeedsUpdate = true; });
+}
+function drawCamera(T) {
+  cameraHolder.visible = !!T;
+  if (T) { cameraHolder.matrix.set(...T); cameraHolder.matrixWorldNeedsUpdate = true; }
 }
 function drawBins(bins) {
   for (const [cls, p] of Object.entries(bins || {})) {
@@ -139,6 +152,7 @@ function render(s) {
     if (n && n !== imgSeen[name]) { imgSeen[name] = n; $("img-" + name).src = `/img/${name}.jpg?n=${n}`; }
   }
   drawRobot(s.frames);
+  drawCamera(s.camera);
   drawBins(s.bins);
   drawPath(s.path || [], s.bad || []);
   if (s.target) { targetMark.visible = true; targetMark.position.set(...s.target.center); } else targetMark.visible = false;

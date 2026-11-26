@@ -156,7 +156,7 @@ def build(args):
     gripper = gr.FakeGripper(0.3)
     pp.check_mode(False, gripper)
     factory = lambda log: pp.PickCell(session, cam, gripper, c, pp.load_bins(), gv.MODEL, 0.5, log=log)  # noqa: E731
-    return rn.Runner(factory, session, source="가상" if args.sim else "실물"), (session, cam)
+    return rn.Runner(factory, session, source="가상" if args.sim else "실물", mount=pp.load_mount()), (session, cam)
 
 
 def main():
