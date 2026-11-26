@@ -64,6 +64,13 @@ class SetupServerTests(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/img/camera.jpg", timeout=5) as r:
             self.assertEqual(r.headers["Content-Type"], "image/jpeg")
 
+    def test_plan_cmd_route(self):
+        req = urllib.request.Request(self.base + "/plan/cmd", data=json.dumps({"cmd": "review", "args": {"a": 1}}).encode(),
+                                     method="POST", headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(json.loads(r.read()), {"ok": True, "message": "review"})
+        self.assertEqual(self.session.calls[-1][:2], ("review", {"a": 1}))
+
     def test_setup_args_parse(self):
         a = server.parse_setup_args(["--site", "sites/new", "--sim", "sites/demo/replay"])
         self.assertEqual((a.site, a.sim, a.port), ("sites/new", "sites/demo/replay", 8765))
