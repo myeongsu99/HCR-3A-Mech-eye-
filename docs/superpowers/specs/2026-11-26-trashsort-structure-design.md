@@ -67,6 +67,7 @@ Robot
   model: RobotModel            DH, 관절 범위, 홈 관절, 메시 이름, (선택) 자체 fk/ik
   state() -> RobotState|None   position, orientation(플랜지, mm·deg, Rz·Ry·Rx), joint, servo_on, moving,
                                speed(0~1), can_move, warnings
+  events() -> [RobotEvent]     쌓인 컨트롤러 알림(거부 rejected / 그 밖 error)을 꺼냄
   move_linear(pos, ori)        보내기만 하고 기다리지 않음
   move_joint(q)
   stop(); set_speed(f); close()
@@ -75,8 +76,8 @@ Camera
   capture() -> Frame           rgb(H,W,3 uint8), depth(H,W, mm, 없으면 nan)
   close()
 Gripper
-  spec                         GripperSpec(최대 폭, 손가락 크기)
   open(width_mm); close(force) -> bool(잡힘); real: bool
+  (그리퍼 치수 GripperSpec은 이번엔 core 기본값, 설정 항목화는 설정 도구 단계)
 ```
 
 - 장비별 내부 처리(HCR의 상태 갱신·알림 등)는 드라이버 안에서 끝낸다.
@@ -89,8 +90,8 @@ Gripper
 ```json
 {
   "site": "demo",
-  "robot":   {"driver": "hcr3a", "host": "192.168.10.100", "speed": 0.20},
-  "camera":  {"driver": "mecheye", "mount": "wrist+", "hand_eye": "hand_eye.json"},
+  "robot":   {"driver": "hcr3a", "host": "192.168.10.100", "speed": 0.20, "sdk_path": "<hcr3a_remote 폴더>"},
+  "camera":  {"driver": "mecheye", "mount": "wrist+", "hand_eye": "hand_eye.json", "user_set": "123"},
   "gripper": {"driver": "fake"},
   "model":   "<인식 모델 경로>",
   "home":    {"position": [...], "orientation": [...]},
