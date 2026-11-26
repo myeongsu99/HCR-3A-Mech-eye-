@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trashsort 현장 설정</title>
+<style>
+  :root { --bg:#f3f5f7; --panel:#ffffff; --ink:#1d232a; --sub:#5d6873; --line:#d9dee3; --accent:#1f6feb;
+          --ok:#1a7f37; --warn:#b26b00; --stop:#c62828; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, "Malgun Gothic", sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:8px 16px; background:var(--panel); border-bottom:4px solid var(--line); }
+  header h1 { font-size:16px; margin:0; }
+  body.virtual header { border-bottom-color:#3b5bdb; } body.real header { border-bottom-color:var(--stop); }
+  .source { font:800 18px system-ui, sans-serif; padding:4px 14px; border-radius:6px; background:#eef1f4; color:var(--sub); }
+  .source.real { background:var(--stop); color:#fff; } .source.virtual { background:#3b5bdb; color:#fff; }
+  #conn { margin-left:auto; }
+  .badges span { display:inline-block; padding:1px 8px; margin:2px 4px 2px 0; border-radius:10px; background:#eef1f4; font-size:12px; }
+  main { display:grid; grid-template-columns: 210px 1fr 400px; gap:12px; padding:12px 16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .card h3 { margin:0 0 8px; font-size:13px; color:var(--sub); font-weight:600; }
+  #steps ol { list-style:none; margin:0; padding:0; }
+  #steps li { padding:9px 10px; margin-bottom:6px; border-radius:6px; border:1px solid var(--line); cursor:pointer; }
+  #steps li .st { display:block; font-size:12px; color:var(--sub); }
+  #steps li.저장됨 { background:#e9f6ec; border-color:#9fd3ab; }
+  #steps li.다시 { background:#fff4e0; border-color:#f0c778; }
+  #steps li.잠김 { opacity:.45; cursor:not-allowed; }
+  #steps li.sel { outline:3px solid var(--accent); }
+  #scene { position:relative; height:52vh; min-height:340px; padding:0; overflow:hidden; }
+  #scene canvas { display:block; width:100%; height:100%; }
+  #jog { margin-top:12px; }
+  #jog .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px; }
+  #jog button { min-width:54px; padding:8px 6px; font-size:14px; }
+  #jog .lbl { width:44px; color:var(--sub); font-size:12px; }
+  #pose { font:12px ui-monospace, Consolas, monospace; color:var(--sub); }
+  .panel { display:none; } .panel.on { display:block; }
+  label { display:block; margin:6px 0 2px; font-size:12px; color:var(--sub); }
+  input, select { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:14px system-ui, sans-serif; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  button { font:600 14px system-ui, sans-serif; padding:10px 8px; border-radius:8px; border:1px solid var(--line); background:#f7f9fb; cursor:pointer; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  button.main { background:#e9f2ff; border-color:#9cc0f5; width:100%; margin-top:10px; }
+  img.shot { width:100%; aspect-ratio:1280/1024; object-fit:contain; background:#222; border-radius:4px; margin-top:8px; }
+  #state { font-size:20px; font-weight:700; } #reason { color:var(--sub); min-height:1.4em; }
+  .s-준비 { color:var(--accent); } .s-실행 { color:var(--ok); } .s-긴급정지 { color:var(--stop); } .s-연결 { color:var(--sub); }
+  #safety { display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:8px; }
+  #b-estop { grid-column: 1 / -1; background:var(--stop); color:#fff; border:3px solid #7f1414; font-size:20px; padding:16px 8px; }
+  #msg { min-height:1.4em; margin-top:6px; color:var(--warn); }
+  #log { height:150px; overflow:auto; font:12px/1.4 ui-monospace, Consolas, monospace; white-space:pre-wrap; margin:0; }
+  .hint { color:var(--sub); font-size:12px; margin:6px 0; }
+  .result { font:13px ui-monospace, Consolas, monospace; white-space:pre-wrap; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>trashsort 현장 설정</h1>
+  <span id="source" class="source">-</span>
+  <span id="site" class="badges"></span>
+  <span id="conn" class="badges"><span>서버 연결 중…</span></span>
+</header>
+<main>
+  <section id="steps" class="card">
+    <h3>단계</h3>
+    <ol>
+      <li data-step="connect">1 연결<span class="st"></span></li>
+      <li data-step="handeye">2 손눈 보정<span class="st"></span></li>
+      <li data-step="home">3 홈<span class="st"></span></li>
+      <li data-step="bins">4 담는 통<span class="st"></span></li>
+      <li data-step="workspace">5 작업대·집는 통<span class="st"></span></li>
+      <li data-step="verify">6 확인<span class="st"></span></li>
+    </ol>
+  </section>
+
+  <section>
+    <div id="scene" class="card"></div>
+    <div id="jog" class="card">
+      <h3>조그 (누를 때마다 한 번 이동)</h3>
+      <div class="row"><span class="lbl">간격</span>
+        <label style="width:auto;margin:0"><input type="radio" name="step" value="1" checked style="width:auto"> 1 mm · 1°</label>
+        <label style="width:auto;margin:0"><input type="radio" name="step" value="10" style="width:auto"> 10 mm · 5°</label>
+        <label style="width:auto;margin:0"><input type="radio" name="step" value="50" style="width:auto"> 50 mm · 5°</label>
+      </div>
+      <div class="row"><span class="lbl">직선</span>
+        <button data-jog="x,-1">X−</button><button data-jog="x,1">X+</button>
+        <button data-jog="y,-1">Y−</button><button data-jog="y,1">Y+</button>
+        <button data-jog="z,-1">Z−</button><button data-jog="z,1">Z+</button>
+        <button data-jog="rz,-1">Rz−</button><button data-jog="rz,1">Rz+</button>
+      </div>
+      <div class="row"><span class="lbl">관절</span>
+        <button data-jog="0,-1">J1−</button><button data-jog="0,1">J1+</button>
+        <button data-jog="1,-1">J2−</button><button data-jog="1,1">J2+</button>
+        <button data-jog="2,-1">J3−</button><button data-jog="2,1">J3+</button>
+        <button data-jog="3,-1">J4−</button><button data-jog="3,1">J4+</button>
+        <button data-jog="4,-1">J5−</button><button data-jog="4,1">J5+</button>
+        <button data-jog="5,-1">J6−</button><button data-jog="5,1">J6+</button>
+      </div>
+      <div id="pose">플랜지 - · 관절 -</div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <div id="state" class="s-연결">-</div>
+      <div id="reason"></div>
+      <div id="badges" class="badges"></div>
+      <div id="safety">
+        <button id="b-stop" data-cmd="stop">정지</button>
+        <button id="b-reset" data-cmd="reset">긴급정지 해제</button>
+        <button id="b-estop" data-cmd="estop">긴급정지</button>
+      </div>
+      <div id="msg"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <div class="panel" data-panel="connect">
+        <h3>1 연결</h3>
+        <label>현장 이름</label><input id="c-site">
+        <div class="grid2">
+          <div><label>로봇 IP</label><input id="c-host" value="192.168.10.100"></div>
+          <div><label>속도 배율 (0.25 이하)</label><input id="c-speed" type="number" step="0.01" min="0.01" max="0.25" value="0.20"></div>
+        </div>
+        <label>로봇 통신 모듈 폴더 (hcr3a_remote)</label><input id="c-sdk">
+        <div class="grid2">
+          <div><label>카메라 설정 그룹</label><input id="c-userset" value="123"></div>
+          <div><label>카메라 일련번호 (선택)</label><input id="c-serial"></div>
+        </div>
+        <label>인식 모델 파일 (현장 폴더 기준 또는 절대 경로)</label><input id="c-model">
+        <button class="main" id="b-connect">연결 시험 · 저장</button>
+        <img class="shot" id="img-camera" alt="카메라 사진 없음">
+      </div>
+      <div class="panel" data-panel="handeye"><h3>2 손눈 보정</h3><p class="hint">다음 단계에서 채워집니다.</p></div>
+      <div class="panel" data-panel="home"><h3>3 홈</h3></div>
+      <div class="panel" data-panel="bins"><h3>4 담는 통</h3></div>
+      <div class="panel" data-panel="workspace"><h3>5 작업대·집는 통</h3></div>
+      <div class="panel" data-panel="verify"><h3>6 확인</h3></div>
+    </div>
+
+    <div class="card" style="margin-top:12px"><h3>기록</h3><pre id="log"></pre></div>
+  </section>
+</main>
+<script src="/static/three.min.js"></script>
+<script src="/static/OrbitControls.js"></script>
+<script src="/static/STLLoader.js"></script>
+<script src="/static/view3d.js"></script>
+<script src="/static/setup.js"></script>
+</body>
+</html>

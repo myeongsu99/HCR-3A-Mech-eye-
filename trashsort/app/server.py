@@ -6,7 +6,9 @@
 
 GET /            화면       GET /static/…  화면 파일      GET /events  상태(SSE, 0.1초마다 JSON)
 POST /cmd        {"cmd": "start|pause|resume|home|estop|reset"} → {"ok", "message"}
-GET /img/home.jpg, /img/check.jpg  마지막 홈 사진(검출·잡을 자리)·확인 사진
+GET /img/<이름>.jpg  사진(운영: home·check, 설정: camera·preview 등)
+현장 설정:         python -m trashsort setup --site <폴더> [--sim <재생 폴더>]
+                   GET / = 설정 화면, POST /setup/cmd {"cmd", "args"} → {"ok", "message"}
 화면 연결(SSE)이 3초 넘게 없으면 실행·대기 중이던 사이클을 일시정지한다.
 이 화면은 안전 장치가 아니다. 비상 시 로봇 펜던트의 비상정지를 쓴다.
 """
@@ -14,6 +16,7 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import threading
 import time
 import webbrowser
@@ -80,12 +83,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split("?", 1)[0]
         if p in ("/", "/index.html"):
-            self._file("index.html")
+            self._file(self.server.page)
         elif p.startswith("/static/"):
             self._file(p[len("/static/"):])
         elif p == "/events":
             self._events()
-        elif p in ("/img/home.jpg", "/img/check.jpg"):
+        elif re.fullmatch(r"/img/[a-z_]+\.jpg", p):
             data = self.app.runner.image(p[5:-4])
             if data is None:
                 self._send(404, b"no image", "text/plain")
@@ -110,14 +113,23 @@ class Handler(BaseHTTPRequestHandler):
             return
 
     def do_POST(self):
-        if self.path != "/cmd":
+        if self.path not in ("/cmd", "/setup/cmd"):
             self._send(404, b"not found", "text/plain")
             return
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            cmd = json.loads(self.rfile.read(n) or b"{}").get("cmd")
-        except (ValueError, json.JSONDecodeError):
+            body = json.loads(self.rfile.read(n) or b"{}")
+            cmd = body.get("cmd")
+        except (ValueError, json.JSONDecodeError, AttributeError):
             self._json(400, {"ok": False, "message": "잘못된 요청"})
+            return
+        if self.path == "/setup/cmd":                   # 설정 세션: 모든 명령을 이 요청 스레드에서 바로(긴 동작은 세션이 스레드로)
+            if not hasattr(self.app.runner, "command"):
+                self._send(404, b"not found", "text/plain")
+                return
+            ok, msg = (self.app.runner.estop() if cmd == "estop"
+                       else self.app.runner.command(str(cmd), body.get("args") or {}))
+            self._json(200, {"ok": bool(ok), "message": msg})
             return
         if cmd not in COMMANDS:
             self._json(400, {"ok": False, "message": f"모르는 명령: {cmd}"})
@@ -126,9 +138,11 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": bool(ok), "message": msg})
 
 
-def make_server(runner, port: int = 8765, host: str = "127.0.0.1", watchdog_sec: float = 3.0):
+def make_server(runner, port: int = 8765, host: str = "127.0.0.1", watchdog_sec: float = 3.0,
+                page: str = "index.html"):
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
+    httpd.page = page
     httpd.app = App(runner, watchdog_sec)
     return httpd, httpd.app
 
@@ -170,7 +184,44 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+def parse_setup_args(argv=None):
+    ap = argparse.ArgumentParser(prog="trashsort setup", description="trashsort 현장 설정 화면")
+    ap.add_argument("--site", required=True, help="현장 폴더(없으면 만듦)")
+    ap.add_argument("--sim", help="장비 없이: 저장된 촬영 폴더(image.png, depth.npy, K.json)")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true")
+    return ap.parse_args(argv)
+
+
+def setup_main(argv=None):
+    from ..setup.session import SetupSession
+    args = parse_setup_args(argv)
+    try:
+        session = SetupSession(args.site, sim=args.sim)
+    except Exception as exc:
+        raise SystemExit(f"시작할 수 없음: {exc}")
+    httpd, app = make_server(session, args.port, page="setup.html")
+    url = f"http://127.0.0.1:{args.port}"
+    print(f"현장 설정 화면: {url}  ({'장비 없이(--sim)' if args.sim else '실물'})  끝내려면 Ctrl+C")
+    if not args.no_browser:
+        webbrowser.open(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if session.robot is not None:
+            session.robot.stop()
+        app.stop()
+        httpd.server_close()
+        session.close()
+
+
 def main(argv=None):
+    import sys
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["setup"]:
+        return setup_main(argv[1:])
     args = parse_args(argv)
     try:
         runner, (robot, cam) = build(args)
