@@ -15,7 +15,7 @@ HOME = ([231.9, -122.1, 395.1], [180.0, 0.0, -110.65])
 class FakeRemoteSession:
     """hcr3a_remote.session.RobotSession 흉내: 이동은 0.1초 동안 직선, 알림은 tick 때 생긴다."""
 
-    def __init__(self, ready_after=0, speed_follows=True, warnings=None):
+    def __init__(self, ready_after=0, speed_follows=True, warnings=None, servo_on=True):
         self.lock = threading.Lock()
         self.p0 = self.p1 = list(HOME[0])
         self.ori = list(HOME[1])
@@ -25,6 +25,7 @@ class FakeRemoteSession:
         self.ready_after = ready_after
         self.views = 0
         self.warnings = list(warnings or [])
+        self.servo_on = servo_on
         self.notices = []
         self.on_tick = []                     # 다음 tick에 생길 알림
         self.reject = None
@@ -44,12 +45,12 @@ class FakeRemoteSession:
 
     def status(self):
         pos, moving = self._pos()
-        return SimpleNamespace(servo_on=True, moving=moving, robot_state="IDLE", joint=list(HCR3A_MODEL.home_joint),
+        return SimpleNamespace(servo_on=self.servo_on, moving=moving, robot_state="IDLE", joint=list(HCR3A_MODEL.home_joint),
                                position=pos, orientation=list(self.ori), speed=self.speed)
 
     def view(self):
         self.views += 1
-        ready = self.views > self.ready_after and not self.warnings
+        ready = self.views > self.ready_after and not self.warnings and self.servo_on
         return SimpleNamespace(warnings=list(self.warnings), can_move=ready)
 
     def drain_notices(self):
@@ -137,6 +138,24 @@ class HCR3ADriverTests(unittest.TestCase):
             connect(fake, wait_sec=0.3)
         self.assertIn("비상정지 눌림", str(cm.exception))
         self.assertIn(("shutdown",), fake.calls)
+
+    def test_connect_servo_off_says_so(self):
+        """경고가 비어 있어도 서보가 꺼져 있으면 원인과 할 일을 알려 준다(빈 목록 [] 대신)."""
+        fake = FakeRemoteSession(servo_on=False)
+        with self.assertRaises(ConnectionError) as cm:
+            connect(fake, wait_sec=0.3)
+        self.assertIn("서보", str(cm.exception))
+        self.assertIn("펜던트", str(cm.exception))
+        self.assertNotIn("[]", str(cm.exception))
+        self.assertIn(("shutdown",), fake.calls)
+
+    def test_connect_no_status_says_so(self):
+        fake = FakeRemoteSession()
+        fake.status = lambda: None
+        with self.assertRaises(ConnectionError) as cm:
+            connect(fake, wait_sec=0.3)
+        self.assertIn("상태", str(cm.exception))
+        self.assertNotIn("[]", str(cm.exception))
 
     def test_speed_mismatch_fails(self):
         fake = FakeRemoteSession(speed_follows=False)

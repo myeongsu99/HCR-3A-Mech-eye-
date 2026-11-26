@@ -25,6 +25,19 @@ ACK_TIMEOUT = 5.0       # 명령 응답 대기(초). 컨트롤러는 실행할 �
 DEFAULT_SPEED = 0.10    # 연결 직후 컨트롤러 속도 배율
 
 
+def _not_ready_reason(status, view) -> str:
+    """연결 뒤 이동 가능 상태가 안 될 때 사람이 할 일을 담은 사유."""
+    if view.warnings:
+        return " / ".join(view.warnings)
+    if status is None:
+        return "로봇 상태를 받지 못했습니다. 네트워크와 컨트롤러 전원을 확인하세요"
+    if not status.servo_on:
+        return "서보(모터)가 꺼져 있습니다. 펜던트에서 서보를 켠 뒤 다시 실행하세요"
+    if status.moving:
+        return "로봇이 움직이는 중입니다. 멈춘 뒤 다시 실행하세요"
+    return "컨트롤러가 이동 준비 상태가 아닙니다. 펜던트를 확인하세요"
+
+
 class HCR3ARobot:
     model = HCR3A_MODEL
 
@@ -54,9 +67,9 @@ class HCR3ARobot:
             if s.status() is not None and s.view().can_move:
                 break
             if time.monotonic() > deadline:
-                warnings = s.view().warnings
+                reason = _not_ready_reason(s.status(), s.view())
                 robot.close()
-                raise ConnectionError(f"로봇이 이동 가능한 상태가 아닙니다: {warnings}")
+                raise ConnectionError(f"로봇이 이동 가능한 상태가 아닙니다: {reason}")
             time.sleep(0.1)
         if abs(speed - DEFAULT_SPEED) > 1e-9:
             s.set_speed(speed)
