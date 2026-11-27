@@ -38,7 +38,7 @@ class Shape:
 SHAPES: Dict[str, Shape] = {
     "can": Shape(32.5, 0.5, min_width=53.0),       # 실측(11-20): 지름 65, 길이 120mm. 11-24: 240·250mL 가는 캔은 지름 53 × 길이 약 140
     "paper_cup": Shape(29.5, 0.35, True, (73 - 50) / 76, min_width=52.0),          # 실측: 윗지름 73, 아랫지름 50, 높이 76 → 잡는 곳 지름 약 58. 입구는 약해서 바닥 쪽
-    "plastic_bottle": Shape(32.5, 0.4, min_width=55.0),   # 가정(치수 받기 전)
+    "plastic_bottle": Shape(31.5, 0.4, min_width=58.0),   # 500mL 원형: 지름 60~66(가운데 63), 높이 약 195. 좁은 끝 = 마개 → 0.4는 몸통
 }
 ANGLES = (0.0, -15.0, 15.0, -30.0, 30.0)
 OFFSETS = (0.0, -10.0, 10.0, -20.0, 20.0)
