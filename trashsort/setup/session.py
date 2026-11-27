@@ -5,6 +5,7 @@
 import math
 import os
 import threading
+import time
 from collections import deque
 from datetime import datetime
 from typing import Dict, Optional, Tuple
@@ -41,6 +42,12 @@ def default_connect(cfg: config.SiteConfig, sim: Optional[str]):
         raise
 
 
+def default_gripper(cfg: config.SiteConfig, sim: Optional[str]):
+    """gripper 설정 → 드라이버. robot_io는 sim이면 PLC 흉내, 아니면 로봇 I/O 연결."""
+    from ..drivers import registry
+    return registry.make_gripper(cfg, bool(sim))
+
+
 def _jpeg(img) -> bytes:
     return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
 
@@ -55,7 +62,7 @@ def _now() -> str:
 
 
 class SetupSession:
-    def __init__(self, folder: str, sim: Optional[str] = None, connect=None):
+    def __init__(self, folder: str, sim: Optional[str] = None, connect=None, make_gripper=None):
         self.folder = os.path.abspath(folder)
         os.makedirs(self.folder, exist_ok=True)
         if not os.path.isfile(os.path.join(self.folder, config.FILENAME)):
@@ -65,8 +72,10 @@ class SetupSession:
         self.st = state.load_state(self.folder)
         self.sim = sim
         self._connect = connect or default_connect
+        self._make_gripper = make_gripper or default_gripper
         self.robot = None
         self.camera = None
+        self.gripper = None
         self._lock = threading.RLock()
         self._stop_kind: Optional[str] = None       # None | "pause" | "estop" (runner._GuardedRobot이 본다)
         self._latched = False
@@ -131,7 +140,12 @@ class SetupSession:
                     dev.close()
                 except Exception:
                     pass
-        self.robot = self.camera = None
+        if self.gripper is not None and hasattr(self.gripper, "disconnect"):
+            try:
+                self.gripper.disconnect()
+            except Exception:
+                pass
+        self.robot = self.camera = self.gripper = None
 
     # ---------- 명령 ----------
     def command(self, name: str, args: dict) -> Tuple[bool, str]:
@@ -161,9 +175,16 @@ class SetupSession:
         if not 0 < speed <= SPEED_MAX:
             return False, f"속도 배율은 {SPEED_MAX:g} 이하"
         robot["speed"] = speed
-        for part, value in (("robot", robot), ("camera", camera)):
+        gripper = dict(args.get("gripper") or self.cfg.gripper or {"driver": "fake"})
+        for part, value in (("robot", robot), ("camera", camera), ("gripper", gripper)):
             if value.get("driver") not in config.DRIVERS[part]:
                 return False, f"{part}.driver: 모르는 이름 {value.get('driver')!r}"
+        if gripper["driver"] == "robot_io":
+            from ..drivers import registry
+            try:
+                registry.gripper_io_settings(gripper)
+            except config.ConfigError as exc:
+                return False, str(exc).replace("site.json의 ", "")
         model = str(args.get("model") or "")
         model_abs = os.path.normpath(os.path.join(self.folder, model)) if model else ""
         if not model_abs or not os.path.isfile(model_abs):
@@ -172,7 +193,7 @@ class SetupSession:
             if key in self.cfg.camera:
                 camera.setdefault(key, self.cfg.camera[key])
         cfg = config.SiteConfig(folder=self.folder, site=str(args.get("site") or self.cfg.site), robot=robot,
-                                camera=camera, gripper={"driver": "fake"}, model=model_abs, home=self.cfg.home,
+                                camera=camera, gripper=gripper, model=model_abs, home=self.cfg.home,
                                 bins=self.cfg.bins, workspace=self.cfg.workspace, home_joint=self.cfg.home_joint)
         self.close()
         self._set("연결 안 됨", "연결 중")
@@ -183,6 +204,14 @@ class SetupSession:
             self._set("연결 안 됨", str(exc))
             self.log(f"연결 실패: {exc}")
             return False, str(exc)
+        try:
+            self.gripper = self._make_gripper(cfg, self.sim)
+        except Exception as exc:
+            self.close()
+            msg = f"그리퍼 연결 실패: {exc}"
+            self._set("연결 안 됨", msg)
+            self.log(msg)
+            return False, msg
         def key(c):
             cam = {k: v for k, v in c.camera.items() if k not in ("mount", "hand_eye")}
             return (c.site, c.robot, cam, os.path.normcase(c.model))
@@ -197,6 +226,47 @@ class SetupSession:
         except Exception as exc:                            # 사진은 보조 정보: 연결은 유지
             self.log(f"카메라 사진 실패: {exc}")
         return True, "연결됨"
+
+    # ---------- 그리퍼 ----------
+    def _cmd_gripper_open(self, args):
+        return self._gripper_check("open")
+
+    def _cmd_gripper_close(self, args):
+        return self._gripper_check("close")
+
+    def _gripper_check(self, kind: str) -> Tuple[bool, str]:
+        """그리퍼를 열고(닫고) PLC 램프 신호(DI)로 확인한다. 로봇은 움직이지 않는다."""
+        if self.robot is None or self.gripper is None:
+            return False, "먼저 1단계에서 연결하세요"
+        if self._state != "준비":
+            return False, f"지금은 할 수 없음({self._state})"
+        if not hasattr(self.gripper, "state"):
+            return True, "가짜 그리퍼: 확인할 신호가 없습니다(그리퍼 신호를 '로봇 I/O'로 하면 PLC 램프로 확인)"
+        name = "열림" if kind == "open" else "닫힘"
+        t0 = time.monotonic()
+        try:
+            if kind == "open":
+                self.gripper.open(80.0)
+            else:
+                self.gripper.close("strong")
+        except Exception as exc:
+            self.log(str(exc))
+            return False, str(exc)
+        msg = f"그리퍼 {name} 확인 ({time.monotonic() - t0:.1f}초)"
+        self.log(msg)
+        return True, msg
+
+    def _gripper_snapshot(self) -> dict:
+        g = self.gripper
+        driver = (self.cfg.gripper or {}).get("driver", "fake")
+        if g is None:
+            return {"driver": driver, "state": "연결 안 됨", "di": [], "do": []}
+        if not hasattr(g, "state"):
+            return {"driver": "fake", "state": "가짜(신호 없음)", "di": [], "do": []}
+        try:
+            return {"driver": "robot_io", "state": g.state(), "di": g.io.di()[:8], "do": g.io.do()[:8]}
+        except Exception as exc:
+            return {"driver": "robot_io", "state": f"오류: {exc}", "di": [], "do": []}
 
     # ---------- 움직임 ----------
     def _stopping(self) -> bool:
@@ -697,12 +767,14 @@ class SetupSession:
                     "latched": self._latched, "connected": s is not None,
                     "steps": {k: state.label(st, k) for k in state.STEPS},
                     "site": {"site": self.cfg.site, "robot": self.cfg.robot, "camera": self.cfg.camera,
+                             "gripper": self.cfg.gripper,
                              "model": config.rel_or_abs(self.cfg.model, self.folder) if self.cfg.model else "",
                              "home": None if self.cfg.home is None else
                              {"position": self.cfg.home[0], "orientation": self.cfg.home[1]},
                              "bins": self.cfg.bins, "workspace": self.cfg.workspace},
                     "log": list(self._logs), "images": {k: v[0] for k, v in self._images.items()},
                     "handeye": self._handeye_snapshot(), "board": self._board_snapshot(),
+                    "gripper": self._gripper_snapshot(),
                     "marks": {"lines": [self._outline]} if self._outline else None,
                     "table_z": None if self._ws is None else self._ws["table_z"],
                     "verify": {k: v for k, v in self._verify.items()}, "report": report.read(self.folder),

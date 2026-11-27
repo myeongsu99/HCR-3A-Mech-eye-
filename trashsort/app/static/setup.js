@@ -47,6 +47,24 @@ function fillConnect(site) {
   if (c.user_set) $("c-userset").value = c.user_set;
   $("c-serial").value = c.serial || "";
   $("c-model").value = site.model || "";
+  const g = site.gripper || {};
+  $("c-gripper").value = g.driver === "robot_io" ? "robot_io" : "fake";
+  for (const [id, key] of [["c-open-do", "open_do"], ["c-close-do", "close_do"], ["c-open-di", "open_di"], ["c-close-di", "close_di"]]) {
+    if (g[key] != null) $(id).value = g[key];
+  }
+  showGripperIo();
+}
+
+function showGripperIo() {
+  $("c-gripper-io").style.display = $("c-gripper").value === "robot_io" ? "" : "none";
+}
+$("c-gripper").addEventListener("change", showGripperIo);
+
+function gripperArgs() {
+  if ($("c-gripper").value !== "robot_io") return { driver: "fake" };
+  const n = (id) => parseInt($(id).value, 10);
+  return { driver: "robot_io", open_do: n("c-open-do"), close_do: n("c-close-do"),
+           open_di: n("c-open-di"), close_di: n("c-close-di") };
 }
 
 function render(s) {
@@ -62,6 +80,7 @@ function render(s) {
   $("reason").textContent = s.reason || "";
   const b = [s.connected ? "로봇 연결됨" : "로봇 연결 안 됨", s.servo ? "서보 켜짐" : "서보 꺼짐",
              s.speed != null ? `속도 ${Math.round(s.speed * 100)}%` : "속도 -"];
+  if (s.gripper && s.gripper.driver === "robot_io" && s.connected) b.push("그리퍼 " + s.gripper.state);
   if (s.warnings && s.warnings.length) b.push("경고: " + s.warnings[0]);
   $("badges").innerHTML = b.map((t) => `<span>${t}</span>`).join("");
   document.querySelectorAll("#steps li").forEach((li) => {
@@ -76,6 +95,12 @@ function render(s) {
   $("b-stop").disabled = s.state !== "실행";
   $("b-reset").disabled = s.state !== "긴급정지";
   $("b-connect").disabled = !(s.state === "준비" || s.state === "연결 안 됨");
+  const g = s.gripper || {};
+  $("b-g-open").disabled = $("b-g-close").disabled = !ready;
+  const bits = (a) => (a && a.length ? a.join("") : "-");
+  $("g-state").textContent = g.driver === "robot_io"
+    ? `그리퍼: ${g.state} · DO0–7 ${bits(g.do)} · DI0–7 ${bits(g.di)}`
+    : `그리퍼: ${g.state || "-"}`;
   const log = $("log");
   const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
   log.textContent = (s.log || []).join("\n");
@@ -104,7 +129,16 @@ $("b-connect").addEventListener("click", () => send("connect", {
   camera: Object.assign({ driver: "mecheye", user_set: $("c-userset").value.trim() },
                         $("c-serial").value.trim() ? { serial: $("c-serial").value.trim() } : {}),
   model: $("c-model").value.trim(),
+  gripper: gripperArgs(),
 }));
+$("b-g-open").addEventListener("click", async () => {
+  const j = await send("gripper_open");
+  if (j.ok) $("msg").textContent = j.message;
+});
+$("b-g-close").addEventListener("click", async () => {
+  const j = await send("gripper_close");
+  if (j.ok) $("msg").textContent = j.message;
+});
 
 // ---------- 조그 ----------
 function jogStep(axis) {

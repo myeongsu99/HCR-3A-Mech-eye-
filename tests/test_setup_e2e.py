@@ -40,7 +40,10 @@ def _ok(test, s, cmd, args=None, wait=0.0):
 def run_setup(test, s, folder, draft=False):
     """명령만으로 현장 설정 1–6단계(데모 배치 값). draft면 3·4·5단계가 초안으로 시작하는지도 본다."""
     cam = {k: v for k, v in DEMO.camera.items() if k not in ("mount", "hand_eye")}
-    _ok(test, s, "connect", {"site": "newsite", "robot": DEMO.robot, "camera": cam, "model": DEMO.model})
+    _ok(test, s, "connect", {"site": "newsite", "robot": DEMO.robot, "camera": cam, "model": DEMO.model,
+                             "gripper": {"driver": "robot_io"}})
+    _ok(test, s, "gripper_open", {})
+    _ok(test, s, "gripper_close", {})
     s.robot.move_time = 0.0
     home = s.robot.state()                                   # 시뮬레이터는 데모 홈에서 시작
     # 2 손눈 보정
@@ -92,6 +95,9 @@ def run_cycle(test, folder):
         test.assertTrue(ok, msg)
         test.assertTrue(wait_for(lambda: any("치운 것으로" in line for line in rn.snapshot()["log"]), 180.0),
                         rn.snapshot()["log"])
+        log = rn.snapshot()["log"]
+        for name in ("열림", "닫힘"):                       # 로봇 I/O 그리퍼: 사이클 중 램프 확인
+            test.assertTrue(any(line.endswith(f" 그리퍼 {name} 확인") for line in log), log)
     finally:
         rn.estop()
         rn.join(10.0)

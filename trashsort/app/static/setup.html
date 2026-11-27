@@ -126,7 +126,26 @@
           <div><label>카메라 일련번호 (선택)</label><input id="c-serial"></div>
         </div>
         <label>인식 모델 파일 (현장 폴더 기준 또는 절대 경로)</label><input id="c-model">
+        <label>그리퍼 신호</label>
+        <select id="c-gripper">
+          <option value="fake">없음 (가짜 그리퍼)</option>
+          <option value="robot_io">로봇 I/O → PLC (램프로 열림·닫힘 확인)</option>
+        </select>
+        <div id="c-gripper-io">
+          <div class="grid2">
+            <div><label>열기 명령 DO</label><input id="c-open-do" type="number" min="0" max="15" step="1" value="0"></div>
+            <div><label>닫기 명령 DO</label><input id="c-close-do" type="number" min="0" max="15" step="1" value="1"></div>
+          </div>
+          <div class="grid2">
+            <div><label>열림 확인 DI</label><input id="c-open-di" type="number" min="0" max="15" step="1" value="0"></div>
+            <div><label>닫힘 확인 DI</label><input id="c-close-di" type="number" min="0" max="15" step="1" value="1"></div>
+          </div>
+        </div>
         <button class="main" id="b-connect">연결 시험 · 저장</button>
+        <div class="grid2" style="margin-top:8px">
+          <button id="b-g-open">그리퍼 열기</button><button id="b-g-close">그리퍼 닫기</button>
+        </div>
+        <div id="g-state" class="hint">그리퍼: -</div>
         <img class="shot" id="img-camera" alt="카메라 사진 없음">
       </div>
       <div class="panel" data-panel="handeye">

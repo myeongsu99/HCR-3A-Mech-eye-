@@ -117,6 +117,68 @@ class ConnectTests(SessionBase):
         self.assertEqual(self.s.snapshot()["state"], "준비")
 
 
+class GripperSessionTests(SessionBase):
+    IO = {"driver": "robot_io", "open_do": 0, "close_do": 1, "open_di": 0, "close_di": 1}
+
+    def test_robot_io_gripper_saved_and_checked_by_buttons(self):
+        ok, msg = self.s.command("connect", self.connect_args(gripper=dict(self.IO)))
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.site_json()["gripper"]["driver"], "robot_io")
+        self.assertEqual(self.s.snapshot()["gripper"]["state"], "모름")
+        self.assertEqual(self.s.snapshot()["site"]["gripper"], self.IO)          # 화면 입력란을 채운다
+        ok, msg = self.s.command("gripper_open", {})
+        self.assertTrue(ok, msg)
+        self.assertIn("열림 확인", msg)
+        g = self.s.snapshot()["gripper"]
+        self.assertEqual((g["state"], g["do"][:2], g["di"][:2]), ("열림", [1, 0], [1, 0]))
+        ok, msg = self.s.command("gripper_close", {})
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.s.snapshot()["gripper"]["state"], "닫힘")
+
+    def test_gripper_buttons_need_connection(self):
+        ok, msg = self.s.command("gripper_open", {})
+        self.assertFalse(ok)
+        self.assertIn("연결", msg)
+
+    def test_bad_io_numbers_refuse_connect(self):
+        ok, msg = self.s.command("connect", self.connect_args(gripper=dict(self.IO, close_do=0)))
+        self.assertFalse(ok)
+        self.assertIn("DO", msg)
+        self.assertEqual(self.s.snapshot()["state"], "연결 안 됨")
+
+    def test_gripper_failure_closes_robot_and_reports(self):
+        def bad(cfg, sim):
+            raise ConnectionError("로봇 I/O 연결 실패(192.168.10.100:20001)")
+        self.s._make_gripper = bad
+        ok, msg = self.s.command("connect", self.connect_args(gripper=dict(self.IO)))
+        self.assertFalse(ok)
+        self.assertIn("I/O", msg)
+        self.assertIsNone(self.s.robot)
+        self.assertEqual(self.s.snapshot()["state"], "연결 안 됨")
+
+    def test_lamp_check_failure_is_reported(self):
+        self.s.command("connect", self.connect_args(gripper=dict(self.IO, timeout=0.1)))
+        self.s.gripper.io.set_do = lambda n, on: None              # PLC 응답 없음
+        ok, msg = self.s.command("gripper_open", {})
+        self.assertFalse(ok)
+        self.assertIn("확인 실패", msg)
+        self.assertEqual(self.s.snapshot()["state"], "준비")
+
+    def test_changing_gripper_keeps_later_steps(self):
+        self.s.command("connect", self.connect_args())
+        self.s.st["saved"]["handeye"] = "2026-11-27T10:00:00"
+        self.s.command("connect", self.connect_args(gripper=dict(self.IO)))
+        self.assertEqual(self.s.snapshot()["steps"]["handeye"], "저장됨")
+        self.assertEqual(self.site_json()["gripper"]["driver"], "robot_io")
+
+    def test_fake_gripper_snapshot(self):
+        self.s.command("connect", self.connect_args())
+        self.assertEqual(self.s.snapshot()["gripper"]["driver"], "fake")
+        ok, msg = self.s.command("gripper_open", {})
+        self.assertTrue(ok, msg)
+        self.assertIn("가짜", msg)
+
+
 class JogSessionTests(SessionBase):
     def setUp(self):
         super().setUp()
