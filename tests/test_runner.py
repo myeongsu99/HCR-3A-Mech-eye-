@@ -125,6 +125,30 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: "집을 물건 없음" in self.r.snapshot()["reason"]))
         self.assertEqual(len(s.moves), n)                          # 치운 뒤 새 사이클 없음(물건 없음)
 
+    def test_lamp_gripper_confirmation_is_logged(self):
+        from trashsort.drivers.gripper import IoGripper
+        from trashsort.drivers.sim import SimPlcIo
+        self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
+        cell.gripper = IoGripper(SimPlcIo(delay=0.0), timeout=1.0)
+        self.assertTrue(self.r.start()[0])
+        self.assertTrue(wait_for(lambda: "치워" in self.r.snapshot()["reason"]))
+        self.assertTrue(any(line.endswith(" 그리퍼 열림 확인") for line in self.r.snapshot()["log"]), self.r.snapshot()["log"])
+
+    def test_lamp_gripper_failure_pauses_with_reason_and_resume_retries(self):
+        from trashsort.drivers.gripper import IoGripper
+        from trashsort.drivers.sim import SimPlcIo
+        self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
+        io = SimPlcIo(delay=0.0)
+        io.set_do = lambda n, on: None                       # PLC가 응답하지 않음
+        cell.gripper = IoGripper(io, timeout=0.1)
+        self.assertTrue(self.r.start()[0])
+        self.assertTrue(wait_for(lambda: self.r.snapshot()["state"] == "일시정지"))
+        self.assertIn("그리퍼 열림 확인 실패", self.r.snapshot()["reason"])
+        del io.set_do                                         # 배선을 고침
+        self.assertTrue(self.r.resume()[0])
+        self.assertTrue(wait_for(lambda: "치워" in self.r.snapshot()["reason"]))
+        self.assertTrue(any(line.endswith(" 그리퍼 열림 확인") for line in self.r.snapshot()["log"]), self.r.snapshot()["log"])
+
     def test_pause_stops_and_resume_continues_from_next_target(self):
         pts = [(250, -115, 390), (270, -110, 385), (290, -105, 380), (310, -100, 375), (330, -95, 370)]
         self.r, s, _ = make([shot([("can", 300, -80)])], {"can": ([move(*pts)], [])}, move_time=0.3)

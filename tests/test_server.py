@@ -150,3 +150,52 @@ class BuildTests(unittest.TestCase):
         with mock.patch.object(registry, "make_robot", return_value=SimRobot(HCR3A_MODEL)),                 mock.patch.object(registry, "make_camera", return_value=ReplayCamera(replay)),                 mock.patch.object(config, "load_site", lambda p, check_files=True: real_load(p, check_files=False)):
             rn, _ = server.build(args)
         self.assertTrue(any("설정 보고서가 없습니다" in line for line in rn.snapshot()["log"]), rn.snapshot()["log"])
+
+    def test_sim_build_with_robot_io_gripper_uses_simulated_plc(self):
+        """gripper.driver = robot_io인 현장을 --sim으로 켜면 PLC 흉내 그리퍼를 쓰고, 끝낼 때 닫을 목록에 I/O가 들어간다."""
+        import json
+        import os
+        import shutil
+        import tempfile
+        from unittest import mock
+        from trashsort import config
+        from trashsort.drivers.gripper import IoGripper
+        from trashsort.drivers.sim import SimPlcIo
+        demo = os.path.join(os.path.dirname(__file__), "..", "sites", "demo")
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with open(os.path.join(demo, "site.json"), encoding="utf-8") as f:
+            raw = json.load(f)
+        raw["gripper"] = {"driver": "robot_io"}
+        for name in ("hand_eye", "mount"):
+            if name in raw["camera"]:
+                raw["camera"][name] = os.path.abspath(os.path.join(demo, raw["camera"][name]))
+        raw["model"] = os.path.abspath(os.path.join(demo, raw["model"]))
+        with open(os.path.join(tmp, "site.json"), "w", encoding="utf-8") as f:
+            json.dump(raw, f)
+        real_load = config.load_site
+        with mock.patch.object(config, "load_site", lambda p, check_files=True: real_load(p, check_files=False)):
+            rn, closers = server.build(server.parse_args(["--site", tmp, "--sim", os.path.join(demo, "replay")]))
+        try:
+            self.assertIsInstance(rn.cell.gripper, IoGripper)
+            self.assertIn(rn.cell.gripper.io, closers)
+            self.assertIsInstance(rn.cell.gripper.io, SimPlcIo)
+        finally:
+            for c in closers:
+                c.close()
+
+    def test_robot_and_camera_closed_when_gripper_fails(self):
+        """그리퍼(로봇 I/O) 연결이 실패하면 이미 연 로봇·카메라를 닫는다."""
+        import os
+        from unittest import mock
+        from trashsort import config
+        from trashsort.drivers import registry
+        closed = []
+        robot = type("R", (), {"close": lambda self: closed.append("robot"), "set_speed": lambda self, f: None})()
+        cam = type("C", (), {"close": lambda self: closed.append("camera")})()
+        site = os.path.join(os.path.dirname(__file__), "..", "sites", "demo")
+        real_load = config.load_site
+        with mock.patch.object(registry, "make_robot", return_value=robot),                 mock.patch.object(registry, "make_camera", return_value=cam),                 mock.patch.object(registry, "make_gripper", side_effect=ConnectionError("로봇 I/O 연결 실패")),                 mock.patch.object(config, "load_site", lambda p, check_files=True: real_load(p, check_files=False)):
+            with self.assertRaises(ConnectionError):
+                server.build(server.parse_args(["--site", site]))
+        self.assertEqual(sorted(closed), ["camera", "robot"])

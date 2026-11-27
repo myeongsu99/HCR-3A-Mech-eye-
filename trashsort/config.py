@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 REQUIRED = ("site", "robot", "camera", "gripper", "model", "home", "bins", "workspace")
-DRIVERS = {"robot": ("hcr3a",), "camera": ("mecheye",), "gripper": ("fake", "plc")}
+DRIVERS = {"robot": ("hcr3a",), "camera": ("mecheye",), "gripper": ("fake", "robot_io")}
 FILENAME = "site.json"
 
 

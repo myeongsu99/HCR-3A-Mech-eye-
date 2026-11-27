@@ -3,6 +3,7 @@
 SimRobot: move_linear/move_joint를 받으면 move_time 동안 직선으로 옮겨 간다. 관절은 역기구학으로 맞춘다.
           시험용: fail_next(문구) = 다음 move_linear를 컨트롤러 거부로, set_warning(문구) = 연결 끊김 같은 경고.
 ReplayCamera: 저장된 촬영 폴더(image.png, depth.npy, K.json)를 매번 돌려준다.
+SimPlcIo: 로봇 DO·DI와 PLC 래더(열기·닫기 → 열림·닫힘 램프)를 흉내 낸다.
 """
 import json
 import os
@@ -130,3 +131,43 @@ class ReplayCamera:
 
     def close(self) -> None:
         pass
+
+
+class SimPlcIo:
+    """로봇 I/O + PLC 흉내. 열기 DO만 켜짐 → delay 뒤 열림 DI, 닫기 DO만 켜짐 → 닫힘 DI, 둘 다 켜짐 → 그대로."""
+
+    def __init__(self, open_do: int = 0, close_do: int = 1, open_di: int = 0, close_di: int = 1,
+                 delay: float = 0.05, count: int = 16, clock: Callable[[], float] = time.monotonic):
+        self.open_do, self.close_do, self.open_di, self.close_di = open_do, close_do, open_di, close_di
+        self.delay, self.clock = delay, clock
+        self._do = [0] * count
+        self._di = [0] * count
+        self._pending = None                     # (적용 시각, "open" | "close")
+        self._lock = threading.Lock()
+
+    def set_do(self, n: int, on: bool) -> None:
+        with self._lock:
+            self._settle()
+            self._do[n] = 1 if on else 0
+            o, c = self._do[self.open_do], self._do[self.close_do]
+            if o != c:
+                self._pending = (self.clock() + self.delay, "open" if o else "close")
+                self._settle()
+
+    def di(self) -> List[int]:
+        with self._lock:
+            self._settle()
+            return list(self._di)
+
+    def do(self) -> List[int]:
+        with self._lock:
+            return list(self._do)
+
+    def close(self) -> None:
+        pass
+
+    def _settle(self) -> None:
+        if self._pending and self.clock() >= self._pending[0]:
+            opened = self._pending[1] == "open"
+            self._di[self.open_di], self._di[self.close_di] = (1, 0) if opened else (0, 1)
+            self._pending = None

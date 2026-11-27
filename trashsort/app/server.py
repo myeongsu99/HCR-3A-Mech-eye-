@@ -156,14 +156,22 @@ def build(args):
     cfg = config.load_site(args.site)
     sim = bool(args.sim)
     robot = registry.make_robot(cfg, sim)
+    opened = [robot]                               # 실패하면 연 것을 모두 닫는다(연결이 남아 프로그램이 안 끝나지 않게)
     try:
         if args.speed is not None and not sim:
             robot.set_speed(args.speed)
         cam = registry.make_camera(cfg, args.sim)
-        gripper = registry.make_gripper(cfg)
+        opened.append(cam)
+        gripper = registry.make_gripper(cfg, sim)
+        if getattr(gripper, "io", None) is not None:
+            opened.append(gripper.io)
         mount = vision.load_mount(cfg.path(cfg.camera["hand_eye"]))
     except Exception:
-        robot.close()                              # 연결이 남아 프로그램이 끝나지 않는 일이 없게
+        for dev in opened:
+            try:
+                dev.close()
+            except Exception:
+                pass
         raise
     c = cell.PickConfig(air=100.0, tip_offset=tuple(vision.TIP_OFFSET))
     cell.check_mode(False, gripper)
@@ -177,7 +185,8 @@ def build(args):
     if warning:
         print("주의:", warning)
         rn.log("주의: " + warning)
-    return rn, (robot, cam)
+    io = getattr(gripper, "io", None)               # 로봇 I/O 그리퍼의 두 번째 연결(끝낼 때 닫음)
+    return rn, (robot, cam) + ((io,) if io is not None else ())
 
 
 def parse_args(argv=None):
@@ -266,7 +275,7 @@ def main(argv=None):
         return plan_main(argv[1:])
     args = parse_args(argv)
     try:
-        runner, (robot, cam) = build(args)
+        runner, closers = build(args)
     except Exception as exc:                       # 설정·연결 오류는 한 줄로
         raise SystemExit(f"시작할 수 없음: {exc}")
     httpd, app = make_server(runner, args.port)
@@ -279,11 +288,11 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     finally:
-        robot.stop()
+        closers[0].stop()                          # 로봇
         app.stop()
         httpd.server_close()
-        robot.close()
-        cam.close()
+        for dev in closers:
+            dev.close()
 
 
 if __name__ == "__main__":

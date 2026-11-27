@@ -280,10 +280,14 @@ class Runner:
                     p["j"] += 1
             else:
                 self._check()
-                if s.kind == "open":
-                    self.cell.gripper.open(s.arg)
-                elif s.kind == "close":
-                    self.cell.gripper.close(s.arg)
+                if s.kind in ("open", "close"):
+                    g_ = self.cell.gripper
+                    if s.kind == "open":
+                        g_.open(s.arg)
+                    else:
+                        g_.close(s.arg)
+                    if hasattr(g_, "state"):            # 램프로 확인하는 그리퍼: 확인됐으면 여기까지 옴
+                        self.log(f"그리퍼 {'열림' if s.kind == 'open' else '닫힘'} 확인")
                 elif s.kind == "check":
                     r = self.cell.look_in_bin(s.arg)
                     self._put_image("check", r.get("vis"))
