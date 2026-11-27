@@ -19,6 +19,10 @@
   #legend { position:absolute; left:10px; bottom:8px; font-size:12px; color:var(--sub); background:rgba(255,255,255,.8); padding:2px 6px; border-radius:4px; }
   .bottom { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:12px; margin-top:12px; }
   .shot img { width:100%; aspect-ratio:1280/1024; object-fit:contain; background:#222; border-radius:4px; }
+  .shot img:not([src]) { display:none; }
+  .shot .empty { aspect-ratio:1280/1024; display:flex; align-items:center; justify-content:center; background:#eef1f4;
+                 color:#667; border-radius:4px; font-size:13px; text-align:center; padding:0 12px; }
+  .shot img[src] + .empty { display:none; }
   .shot h3, .card h3 { margin:0 0 6px; font-size:13px; color:var(--sub); font-weight:600; }
   #log { height:220px; overflow:auto; font:12px/1.4 ui-monospace, Consolas, monospace; white-space:pre-wrap; margin:0; }
   #state { font-size:22px; font-weight:700; }
@@ -55,8 +59,8 @@
   <section>
     <div id="scene" class="card"><div id="legend">진한 로봇·카메라 = 실제 · 파란 선 = 남은 경로 · 빨간 점 = 닿지 않는 자세</div></div>
     <div class="bottom">
-      <div class="card shot"><h3>홈 사진 (검출·잡을 자리)</h3><img id="img-home" alt="홈 사진 없음"></div>
-      <div class="card shot"><h3>확인 사진</h3><img id="img-check" alt="확인 사진 없음"></div>
+      <div class="card shot"><h3>홈 사진 (검출·잡을 자리)</h3><img id="img-home" alt="홈 사진"><div class="empty">아직 없음 — 시작하면 홈에서 찍은 사진이 보입니다</div></div>
+      <div class="card shot"><h3>확인 사진</h3><img id="img-check" alt="확인 사진"><div class="empty">아직 없음 — 물건을 놓은 뒤 담는 통 안을 찍으면 보입니다</div></div>
       <div class="card"><h3>기록</h3><pre id="log"></pre></div>
     </div>
   </section>

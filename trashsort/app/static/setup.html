@@ -42,6 +42,7 @@
   button:disabled { opacity:.35; cursor:not-allowed; }
   button.main { background:#e9f2ff; border-color:#9cc0f5; width:100%; margin-top:10px; }
   img.shot { width:100%; aspect-ratio:1280/1024; object-fit:contain; background:#222; border-radius:4px; margin-top:8px; }
+  img.shot:not([src]) { display:none; }
   #state { font-size:20px; font-weight:700; } #reason { color:var(--sub); min-height:1.4em; }
   .s-준비 { color:var(--accent); } .s-실행 { color:var(--ok); } .s-긴급정지 { color:var(--stop); } .s-연결 { color:var(--sub); }
   #safety { display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:8px; }
