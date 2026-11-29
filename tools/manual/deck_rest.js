@@ -148,17 +148,27 @@ module.exports = function (B) {
   {
     const s = slide("CONTENT");
     title(s, "데모 영상");
-    s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 1.6, y: 1.35, w: 10.1, h: 5.4, rectRadius: 0.1, fill: { color: "1E2A24" },
-      line: { color: "1E2A24" }, objectName: "영상 자리" });
-    s.addShape(pres.shapes.OVAL, { x: W / 2 - 0.6, y: 3.25, w: 1.2, h: 1.2, fill: { color: C.accent2 }, line: { type: "none" },
-      objectName: "재생 표시" });
-    s.addShape(pres.shapes.ISOSCELES_TRIANGLE, { x: W / 2 - 0.2, y: 3.55, w: 0.55, h: 0.6, rotate: 90,
-      fill: { color: "1E2A24" }, line: { type: "none" }, objectName: "재생 삼각형" });
-    s.addText("실물 공중 운전: 캔·종이컵·페트병 분류, 사이클마다 PLC 램프로 그리퍼 열림·닫힘 확인",
-      { x: 2.0, y: 4.75, w: 9.3, h: 0.9, fontSize: 16, color: "FFFFFF", align: "center", margin: 0, isTextBox: true });
-    s.addText("영상 삽입 자리", { x: 2.0, y: 5.7, w: 9.3, h: 0.5, fontSize: 13, color: "AFC2B6", align: "center",
-      margin: 0, isTextBox: true });
-    s.addNotes("실물 촬영 뒤 이 자리에 영상을 넣습니다 (삽입 > 비디오).");
+    const fs = require("fs"), path = require("path");
+    const video = path.join(__dirname, "media", "demo.mp4"), cover = path.join(__dirname, "media", "demo_cover.png");
+    if (fs.existsSync(video)) {                     // 영상이 있으면 넣고, 없으면 자리 표시
+      const vw = 9.6, vh = 5.4;
+      const opt = { type: "video", path: video, x: (W - vw) / 2, y: 1.3, w: vw, h: vh, objectName: "데모 영상" };
+      if (fs.existsSync(cover)) opt.cover = "data:image/png;base64," + fs.readFileSync(cover).toString("base64");
+      s.addMedia(opt);
+      s.addNotes("실물 공중 운전: 캔·종이컵·페트병을 분류하고, 사이클마다 PLC 램프로 그리퍼 열림·닫힘을 확인합니다.");
+    } else {
+      s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 1.6, y: 1.35, w: 10.1, h: 5.4, rectRadius: 0.1,
+        fill: { color: "1E2A24" }, line: { color: "1E2A24" }, objectName: "영상 자리" });
+      s.addShape(pres.shapes.OVAL, { x: W / 2 - 0.6, y: 3.25, w: 1.2, h: 1.2, fill: { color: C.accent2 },
+        line: { type: "none" }, objectName: "재생 표시" });
+      s.addShape(pres.shapes.ISOSCELES_TRIANGLE, { x: W / 2 - 0.2, y: 3.55, w: 0.55, h: 0.6, rotate: 90,
+        fill: { color: "1E2A24" }, line: { type: "none" }, objectName: "재생 삼각형" });
+      s.addText("실물 공중 운전: 캔·종이컵·페트병 분류, 사이클마다 PLC 램프로 그리퍼 열림·닫힘 확인",
+        { x: 2.0, y: 4.75, w: 9.3, h: 0.9, fontSize: 16, color: "FFFFFF", align: "center", margin: 0, isTextBox: true });
+      s.addText("영상 삽입 자리", { x: 2.0, y: 5.7, w: 9.3, h: 0.5, fontSize: 13, color: "AFC2B6", align: "center",
+        margin: 0, isTextBox: true });
+      s.addNotes("영상 파일을 tools/manual/media/demo.mp4로 두고 PPT를 다시 만들면 이 자리에 들어갑니다.");
+    }
   }
   {
     const s = slide("SECTION");
