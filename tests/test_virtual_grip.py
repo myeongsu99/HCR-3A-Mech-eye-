@@ -257,7 +257,7 @@ class VirtualGripperTests(unittest.TestCase):
         g.open(75.0)
         g.close("strong")
         s = g.snapshot()
-        self.assertEqual(set(s), {"width", "flange_T", "objects", "mark", "tries", "ok"})
+        self.assertEqual(set(s), {"width", "flange_T", "tip", "objects", "mark", "tries", "ok"})
         self.assertEqual(len(s["flange_T"]), 16)
         self.assertTrue(s["mark"]["ok"])
         self.assertEqual(s["mark"]["n"], 1)

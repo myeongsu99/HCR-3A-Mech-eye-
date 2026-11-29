@@ -75,7 +75,8 @@ class SequenceTests(unittest.TestCase):
 
     def test_grasp_pose(self):
         down = self.steps[2].poses[-1]                         # 잡는 높이까지 내려간 자세
-        self.assertAlmostEqual(flange_z(down), 13.8 + pp.PickConfig().tool_len, places=6)
+        # 수직 잡기: 손가락 끝은 잡는 높이보다 gp.TIP_BELOW(5mm) 아래(잡기 계획의 충돌 검사와 같은 높이)
+        self.assertAlmostEqual(flange_z(down), 13.8 - gp.TIP_BELOW + pp.PickConfig().tool_len, places=6)
         pos, ori = hm.T_to_pose(down)
         np.testing.assert_allclose(pos[:2], CAN.center[:2], atol=1e-6)
         self.assertAlmostEqual(ori[2], gp.yaw_to_rz(30.0, -110.65), places=4)
@@ -180,7 +181,7 @@ class FarBinTests(unittest.TestCase):
     def test_air_capped_to_drop_height_at_far_bin(self):
         steps, _ = self.seq(100.0)
         self.assertAlmostEqual(flange_z(steps[6].poses[-1]), pp.FAR_Z_MAX, places=6)
-        self.assertAlmostEqual(flange_z(steps[2].poses[-1]), 19.5 + 130.0 + 100.0, places=6)   # 집는 쪽은 그대로 공중
+        self.assertAlmostEqual(flange_z(steps[2].poses[-1]), 19.5 - gp.TIP_BELOW + 130.0 + 100.0, places=6)   # 집는 쪽은 그대로 공중
 
     def test_too_far_bin_reported(self):
         _, problems = self.seq(0.0, pp.Bin(np.array([598.0, -45.0, 135.0]), -110.65))
@@ -471,7 +472,8 @@ class SafetyTests(unittest.TestCase):
 
 
 class PrototypeParityTests(unittest.TestCase):
-    """같은 잡기·홈·통·장착이면 시제품(spike/vision/pick_place.py)과 모든 자세가 같다. 시제품이 남아 있는 동안만."""
+    """같은 잡기·홈·통·장착이면 시제품(spike/vision/pick_place.py)과 모든 자세가 같다. 시제품이 남아 있는 동안만.
+    다른 점 하나: 수직 잡기의 하강 끝은 잡기 계획대로 손가락 끝이 gp.TIP_BELOW 더 아래(시제품은 잡는 높이에서 멈춤)."""
 
     def test_matches_prototype_sequence(self):
         import importlib
@@ -488,6 +490,11 @@ class PrototypeParityTests(unittest.TestCase):
                 self.assertEqual(new_p, old_p)
                 self.assertEqual([s.label for s in new_steps], [s.label for s in old_steps])
                 for a, b in zip(new_steps, old_steps):
+                    if a.label in ("하강", "상승"):        # 중간 점 수가 달라짐: 끝점만 — 하강 끝은 TIP_BELOW 아래, 상승 끝은 같음
+                        shift = [0, 0, gp.TIP_BELOW] if a.label == "하강" else [0, 0, 0]
+                        np.testing.assert_allclose(a.poses[-1][:3, 3], b.poses[-1][:3, 3] - shift, atol=1e-6)
+                        np.testing.assert_allclose(a.poses[-1][:3, :3], b.poses[-1][:3, :3], atol=1e-6)
+                        continue
                     self.assertEqual(len(a.poses), len(b.poses))
                     for x, y in zip(a.poses, b.poses):
                         np.testing.assert_allclose(x, y, atol=1e-6)

@@ -14,7 +14,7 @@ from . import grasp_plan as gp
 
 FIND_R = 30.0           # 손가락 가운데에서 이 수평 거리 안의 물건만 대상
 WIDTH_MARGIN = 2.0      # 벌릴 때 물건 양쪽에 있어야 할 틈
-HEIGHT_MARGIN = 5.0     # 손가락 끝이 물건 가운데(가장 넓은 선)보다 이만큼 아래
+HEIGHT_MARGIN = 2.0     # 손가락 끝이 물건 가운데(가장 넓은 선)보다 이만큼 아래. 수직 잡기는 5mm 아래로 가므로(TIP_BELOW) 3mm 여유
 HIT_POINTS = 15         # 손가락·몸통 안에 이보다 많은 점이 있으면 닿음
 FLOOR_GAP = 3.0         # 손가락 끝이 작업대 + 이만큼보다 아래면 닿음
 CUP_R = (25.0, 36.5)    # 종이컵 좁은 쪽·넓은 쪽 반지름(아랫지름 50, 윗지름 73)
@@ -294,5 +294,6 @@ class VirtualGripper:
         if self.last is not None:
             mark = {"p": np.asarray(self.last.point, float).tolist(), "ok": self.last.ok, "reason": self.last.reason,
                     "n": self.tries}
-        return {"width": self.width, "flange_T": T.flatten().tolist(), "objects": objs, "mark": mark,
+        return {"width": self.width, "flange_T": T.flatten().tolist(), "tip": [float(v) for v in self.c.tip_offset],
+                "objects": objs, "mark": mark,
                 "tries": self.tries, "ok": self.ok}

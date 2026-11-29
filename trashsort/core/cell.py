@@ -187,7 +187,9 @@ def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: Pick
     x, y, z = g.center
     tilt = getattr(g, "tilt", 0.0)
     if tilt == 0.0:
-        pre, down, lift = tip(x, y, z + c.approach, rz_g), tip(x, y, z, rz_g), tip(x, y, transit, rz_g)
+        # 수직: 손가락 끝은 잡는 높이보다 TIP_BELOW 아래(잡기 계획이 그 높이까지 걸림을 확인함, 가장 넓은 선 아래를 감쌈)
+        pre, down, lift = (tip(x, y, z + c.approach, rz_g), tip(x, y, z - gp.TIP_BELOW, rz_g),
+                           tip(x, y, transit, rz_g))
     else:                                # 기울여 잡기: 손가락 방향으로 들어가 잡고, 같은 기울기로 위로
         _, a3, _ = gp.tool_axes(g.yaw, tilt)
         p = np.array([x, y, z])
