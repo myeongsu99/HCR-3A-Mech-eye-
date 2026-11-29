@@ -69,7 +69,8 @@ class FakeCell:
         return self.shots[0] if len(self.shots) == 1 else self.shots.pop(0)
 
     def plan(self, g, top):
-        return self.plans[g.cls]
+        p = self.plans[g.cls]
+        return p(g) if callable(p) else p                 # 종류별 함수면 잡기마다 다른 계획
 
     def look_in_bin(self, cls):
         return {"verdict": "missing", "vis": np.zeros((4, 4, 3), np.uint8)}
@@ -462,3 +463,123 @@ class VirtualRunnerTests(unittest.TestCase):
         n = struct.unpack("<I", data[:4])[0]
         self.assertEqual(n, 11)
         self.assertEqual(len(data), 4 + 15 * n)
+
+
+# ---------------- 잡기 재시도·미룬 물건 ----------------
+def _vcycle_at(x, y):
+    down = pp.tool_T([x, y, 27.5], VRZ, VRZ, 0.0, VC)
+    pre = down.copy()
+    pre[2, 3] += 80.0
+    over = pp.tool_T([240.0, -360.0, 135.0], VRZ, VRZ, 0.0, VC)
+    return [pp.Step("move", [pre], label="접근"), pp.Step("open", [], 75.0, "벌리기"),
+            pp.Step("move", [down], label="하강"), pp.Step("close", [], "strong", "닫기"),
+            pp.Step("move", [pre, over], label="통 위로"), pp.Step("open", [], 100.0, "놓기"),
+            pp.Step("move", [over, HOME_T], label="홈으로")]
+
+
+def _cans_scene(xys, points=None):
+    a = np.radians(VRZ + 90.0)
+    objs = []
+    for x, y in xys:
+        T = np.eye(4)
+        T[:2, :2] = [[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]
+        T[:3, 3] = [x, y, 32.5]
+        objs.append(_vg.VObject("can", T, 120.0, 32.5, 32.5))
+    pts = np.zeros((0, 3)) if points is None else np.asarray(points, float)
+    return _vg.Scene(objs, pts, np.full(len(pts), -1), np.zeros((len(pts), 3), np.uint8), 0.0)
+
+
+def _cand(x, y, yaw=VRZ, axis_off=0.0, alts=(), score=1.0):
+    return SimpleNamespace(cls="can", center=np.array([x, y, 32.5]), state="clear", tilt=0.0, score=score, yaw=yaw,
+                           axis_off=axis_off, alts=list(alts))
+
+
+class RetryRunnerTests(unittest.TestCase):
+    def tearDown(self):
+        if hasattr(self, "r"):
+            self.r.estop()
+            self.r.join(5.0)
+
+    def make(self, grasps, cans, points=None, move_time=0.02):
+        from trashsort.drivers.gripper import FakeGripper
+        s = sim.FakeSession(move_time=move_time)
+        sh = pp.Shot(view=np.zeros((4, 4, 3), np.uint8), grasps=grasps, top=40.0,
+                     objects=[("can", np.array(xy)) for xy in cans])
+        sh.scene = _cans_scene(cans, points)
+        cell = FakeCell([sh], {"can": lambda g: (_vcycle_at(g.center[0], g.center[1]), [])})
+        cell.session, cell.c, cell.virtual, cell.skip_xy = s, VC, True, []
+        cell.gripper = _vg.VirtualGripper(FakeGripper(0.0), s, _gp.GripperSpec(), VC, cell.bins)
+        self.cell = cell
+        self.r = rn.Runner(lambda log: cell, s, wait_sec=0.05, source="가상")
+        return self.r, s, cell
+
+    def logs(self):
+        return chr(10).join(self.r.snapshot()["log"])
+
+    def test_failed_grasp_retries_with_alternative_and_succeeds(self):
+        r, s, cell = self.make([_cand(300, -40, alts=[_cand(300, -80, yaw=VRZ + 15)])], [(300, -80)])
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "가상: 캔 → can 통" in self.logs()), self.logs())
+        self.assertIn("가상 잡기 실패: 손가락 사이에 물건 없음", self.logs())
+        self.assertIn("→ 2번째 시도(각도 +15°)", self.logs())
+
+    def test_three_failures_defer_object_and_go_home(self):
+        bad = [_cand(300, -40, alts=[_cand(300, -120, yaw=VRZ + 15), _cand(300, -35, yaw=VRZ - 15)])]
+        r, s, cell = self.make(bad, [(300, -80)])
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "캔: 3번 못 잡음 — 다른 물건 먼저, 나중에 다시" in self.logs()), self.logs())
+        self.assertTrue(wait_for(lambda: "홈 도착" in self.logs()), self.logs())
+        self.assertNotIn("가상: 캔 →", self.logs())
+        self.assertNotIn("치운 것으로", self.logs())
+
+    def test_deferred_object_comes_after_others(self):
+        a = _cand(300, -80 + 40, score=2.0)                     # 캔 A: 빗나감, 차선 없음 → 미룸
+        b = _cand(330, -170, score=1.0)                          # 캔 B: 정확
+        r, s, cell = self.make([a, b], [(300, -80), (330, -170)])
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: self.logs().count("가상 잡기 실패") >= 2, 20), self.logs())
+        text = self.logs()
+        i_defer = text.index("번 못 잡음 — 다른 물건 먼저")
+        i_b = text.index("가상: 캔 → can 통")
+        self.assertLess(i_defer, i_b)
+        self.assertGreater(text.rindex("가상 잡기 실패"), i_b)   # B 다음에 A를 다시 시도
+
+    def test_second_round_failure_waits_with_reason(self):
+        r, s, cell = self.make([_cand(300, -40)], [(300, -80)])
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: r.snapshot()["reason"] ==
+                                 "집을 물건 없음 — 못 잡은 물건 1개(손으로 고쳐 놓으면 다시 시도)", 20), self.logs())
+        self.assertIn("캔: 두 번째에도 못 잡음 — 손으로 고쳐 놓으면 다시 시도", self.logs())
+
+    def test_no_alternatives_gives_up_at_once(self):
+        r, s, cell = self.make([_cand(300, -40)], [(300, -80)])
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "캔: 1번 못 잡음 — 다른 물건 먼저" in self.logs()), self.logs())
+        self.assertNotIn("번째 시도", self.logs().split("1번 못 잡음")[0])
+
+    def test_retry_skips_candidate_that_fails_checks(self):
+        g = np.linspace(-20, 20, 9)
+        tall = [[420 + a, -160 + b, 220.0] for a in g for b in g]
+        alts = [_cand(420, -160, yaw=VRZ + 15), _cand(300, -80, yaw=VRZ - 15)]
+        r, s, cell = self.make([_cand(300, -40, alts=alts)], [(300, -80)], points=tall)
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "가상: 캔 → can 통" in self.logs()), self.logs())
+        self.assertIn("차선 건너뜀 — 실물 여유 부족", self.logs())
+        self.assertEqual(cell.gripper.tries, 2)
+
+    def test_pause_during_retry_resumes_new_steps(self):
+        r, s, cell = self.make([_cand(300, -40, alts=[_cand(300, -80, yaw=VRZ + 15)])], [(300, -80)], move_time=0.4)
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "→ 2번째 시도" in self.logs()), self.logs())
+        self.assertTrue(r.pause()[0])
+        self.assertTrue(wait_for(lambda: r.snapshot()["state"] == "일시정지"))
+        self.assertTrue(wait_for(lambda: r.resume()[0], 5.0))
+        self.assertTrue(wait_for(lambda: "가상: 캔 → can 통" in self.logs()), self.logs())
+
+    def test_deferred_forgotten_when_gone(self):
+        r, s, cell = self.make([_cand(300, -40)], [(300, -80)])
+        r._deferred = [{"cls": "can", "xy": [300.0, -80.0], "rounds": 1}]
+        r._prune_deferred([("can", np.array([302.0, -79.0]))])
+        self.assertEqual(len(r._deferred), 1)
+        r._prune_deferred([("paper_cup", np.array([300.0, -80.0]))])
+        self.assertEqual(r._deferred, [])

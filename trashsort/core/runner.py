@@ -25,6 +25,8 @@ from ..drivers.gripper import GripperError
 from ..drivers.hcr3a_io import IoError
 
 WAIT_SEC = 2.0
+MAX_TRIES = 3                               # 가상 그리퍼: 한 물건에 시도하는 수(처음 + 다시)
+MAX_ROUNDS = 2                              # 못 잡은 물건을 다시 시도하는 차례 수(처음 + 미룬 뒤 한 번)
 CLOUD_MAX = 20000                           # 화면에 보내는 점구름 점 수 한도
 OPERATOR_ERRORS = (GripperError, IoError)   # 운영자용 문구를 이미 가진 오류: 기록에 그대로
 NAMES = {"can": "캔", "paper_cup": "종이컵", "plastic_bottle": "페트병"}
@@ -82,6 +84,7 @@ class Runner:
         self._images = {}
         self._img_n = 0
         self._gone = []                             # 가상: 옮긴 물건 자리(같은 사진이라 실제로는 안 없어짐)
+        self._deferred = []                         # 가상 그리퍼: 못 잡아 미룬 물건 {"cls", "xy", "rounds"}
         self._cloud = None                          # 가상 그리퍼 운전: (번호, 점구름 바이트) — 홈 사진마다
         self._obstacles = None                      # 가상 그리퍼 운전: 실물 여유 검사 장애물(홈 사진마다)
         self._cam_pts = None
@@ -300,7 +303,17 @@ class Runner:
             if self._virtual() and getattr(shot, "scene", None) is not None:
                 self._set_scene(shot.scene)
             chosen = None
+            self._prune_deferred(shot.objects)
+            fresh, later, blocked = [], [], 0          # 미루지 않은 물건 먼저, 그다음 미룬 물건, 두 번 못 잡은 것은 빼고
             for g in self._not_gone(shot.grasps):
+                d = self._deferred_of(g)
+                if d is None:
+                    fresh.append(g)
+                elif d["rounds"] < MAX_ROUNDS:
+                    later.append(g)
+                else:
+                    blocked += 1
+            for g in fresh + later:
                 steps, problems = self.cell.plan(g, shot.top)
                 bad = []
                 if not problems:
@@ -320,24 +333,25 @@ class Runner:
             if chosen is None:
                 with self._lock:
                     self._target = None
-                self._wset("대기", "집을 물건 없음 — 물건을 놓으면 다시 시작")
+                self._wset("대기", f"집을 물건 없음 — 못 잡은 물건 {blocked}개(손으로 고쳐 놓으면 다시 시도)" if blocked
+                           else "집을 물건 없음 — 물건을 놓으면 다시 시작")
                 self._sleep(self.wait_sec)
                 continue
             g, steps = chosen
             with self._lock:
                 self._bad = []
-                self._pending = {"g": g, "steps": steps, "i": 0, "j": 0}
+                self._pending = {"g": g, "g0": g, "steps": steps, "i": 0, "j": 0, "top": shot.top}
             self.log(f"{NAMES.get(g.cls, g.cls)} 집어서 {NAMES.get(g.cls, g.cls)} 통으로")
             self._execute()
-            self._after_cycle(g)
+            self._finish(self._pending)
 
     def _execute(self) -> None:
         p = self._pending
-        g, steps = p["g"], p["steps"]
+        g = p["g"]
         with self._lock:
             self._target = {"cls": g.cls, "center": np.asarray(g.center, float).tolist()}
-        while p["i"] < len(steps):
-            s = steps[p["i"]]
+        while p["i"] < len(p["steps"]):                 # 재시도는 p["steps"]를 바꿔 끼우므로 매번 다시 읽는다
+            s = p["steps"][p["i"]]
             self._wset("실행", f"{NAMES.get(g.cls, g.cls)}: {s.label}")
             if s.kind == "move":
                 while p["j"] < len(s.poses):
@@ -356,11 +370,77 @@ class Runner:
                         self.log(f"그리퍼 {'열림' if s.kind == 'open' else '닫힘'} 확인")
                     if getattr(g_, "virtual", False):
                         self._log_virtual(g_, s.kind)
+                        if s.kind == "close" and g_.last is not None and not g_.last.ok:
+                            self._retry(p)             # 남은 단계를 다른 후보로(또는 포기) 바꿔 처음부터
+                            continue
                 elif s.kind == "check":
                     r = self.cell.look_in_bin(s.arg)
                     self._put_image("check", r.get("vis"))
             p["i"] += 1
             p["j"] = 0
+
+    # ---------- 잡기 재시도·미룬 물건 ----------
+    def _retry(self, p) -> None:
+        """가상 잡기 실패: 다음 차선(경로·실물 여유 검사 통과)으로 남은 단계를 바꾼다. 시도를 다 썼거나 차선이 없으면 포기 단계."""
+        tries = p.setdefault("tries", 1)
+        alts = p.setdefault("alts", list(getattr(p["g0"], "alts", None) or []))
+        while tries < MAX_TRIES and alts:
+            nxt = alts.pop(0)
+            steps, problems = self.cell.plan(nxt, p.get("top", 0.0))
+            if not problems:
+                steps = pp.retry_steps(p["steps"], steps)
+                problems, _ = self._kin_problems(steps)
+            if not problems:
+                problems = self._clearance_problems(steps)
+            if problems:
+                self.log(f"  차선 건너뜀 — {problems[0]}")
+                continue
+            tries += 1
+            self.log(f"→ {tries}번째 시도({self._describe(p['g'], nxt)})")
+            p.update(g=nxt, steps=steps, i=0, j=0, tries=tries)
+            with self._lock:
+                self._target = {"cls": nxt.cls, "center": np.asarray(nxt.center, float).tolist()}
+            return
+        p.update(steps=pp.giveup_steps(p["steps"]), i=0, j=0, giveup=True)
+
+    @staticmethod
+    def _describe(a, b) -> str:
+        d = (float(getattr(b, "yaw", 0.0)) - float(getattr(a, "yaw", 0.0)) + 90.0) % 180.0 - 90.0
+        parts = [f"각도 {d:+.0f}°"] if abs(d) >= 1.0 else []
+        if getattr(b, "tilt", 0.0):
+            parts.append(f"기울여 {b.tilt:+.0f}°")
+        o = float(getattr(b, "axis_off", 0.0)) - float(getattr(a, "axis_off", 0.0))
+        if abs(o) >= 1.0:
+            parts.append(f"위치 {o:+.0f}mm")
+        return ", ".join(parts) or "다른 후보"
+
+    def _deferred_of(self, g) -> Optional[dict]:
+        xy = np.asarray(g.center, float)[:2]
+        for d in self._deferred:
+            if d["cls"] == g.cls and math.dist(xy, d["xy"]) <= pp.REMOVED_RADIUS:
+                return d
+        return None
+
+    def _prune_deferred(self, objects) -> None:
+        """홈 사진에 같은 자리·같은 종류가 없으면 기억을 지운다(옮겨졌거나 치워짐)."""
+        self._deferred = [d for d in self._deferred
+                          if any(c == d["cls"] and math.dist(np.asarray(xy, float)[:2], d["xy"]) <= pp.REMOVED_RADIUS
+                                 for c, xy in objects)]
+
+    def _finish(self, p) -> None:
+        if p.get("giveup"):
+            g = p["g0"]
+            name = NAMES.get(g.cls, g.cls)
+            d = self._deferred_of(g)
+            if d is None:
+                self._deferred.append({"cls": g.cls, "xy": np.asarray(g.center, float)[:2].tolist(), "rounds": 1})
+                self.log(f"{name}: {p.get('tries', 1)}번 못 잡음 — 다른 물건 먼저, 나중에 다시")
+            else:
+                d["rounds"] += 1
+                self.log(f"{name}: 두 번째에도 못 잡음 — 손으로 고쳐 놓으면 다시 시도")
+            self._run_home()
+            return
+        self._after_cycle(p["g"])
 
     def _log_virtual(self, g_, kind: str) -> None:
         if kind == "close" and g_.last is not None:
@@ -398,7 +478,7 @@ class Runner:
         p = self._pending
         if p is not None:
             self._execute()
-            self._after_cycle(p["g"])
+            self._finish(p)
         self._run_loop()
 
     def _run_home(self) -> None:
