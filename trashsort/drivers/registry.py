@@ -50,6 +50,16 @@ def gripper_io_settings(g: dict) -> dict:
     return out
 
 
+def virtual_problem(g: dict, sim: bool) -> Optional[str]:
+    """gripper.virtual(가상 그리퍼 운전) 설정 확인. 문제 없으면 None."""
+    v = g.get("virtual", False)
+    if not isinstance(v, bool):
+        return f"site.json의 gripper.virtual: true 또는 false({v!r})"
+    if v and not sim and g.get("driver") != "robot_io":
+        return "가상 그리퍼 운전은 실물에서 그리퍼 신호(로봇 I/O → PLC)가 필요합니다"
+    return None
+
+
 def make_gripper(cfg: SiteConfig, sim: bool = False):
     """robot_io: 로봇 DO로 PLC에 명령하고 DI로 확인. sim이면 PLC 흉내(SimPlcIo)."""
     from .gripper import FakeGripper, IoGripper

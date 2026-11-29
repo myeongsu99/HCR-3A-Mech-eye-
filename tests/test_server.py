@@ -188,6 +188,63 @@ class BuildTests(unittest.TestCase):
             for c in closers:
                 c.close()
 
+    def _temp_site(self, gripper):
+        import json
+        import os
+        import shutil
+        import tempfile
+        demo = os.path.join(os.path.dirname(__file__), "..", "sites", "demo")
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with open(os.path.join(demo, "site.json"), encoding="utf-8") as f:
+            raw = json.load(f)
+        raw["gripper"] = gripper
+        for name in ("hand_eye", "mount"):
+            if name in raw["camera"]:
+                raw["camera"][name] = os.path.abspath(os.path.join(demo, raw["camera"][name]))
+        raw["model"] = os.path.abspath(os.path.join(demo, raw["model"]))
+        with open(os.path.join(tmp, "site.json"), "w", encoding="utf-8") as f:
+            json.dump(raw, f)
+        return tmp, os.path.join(demo, "replay")
+
+    def test_sim_build_with_virtual_gripper_goes_down(self):
+        """gripper.virtual = true인 현장을 --sim으로 켜면 잡는 높이까지(air 0), 가상 그리퍼가 PLC 흉내 그리퍼를 감싼다."""
+        from unittest import mock
+        from trashsort import config
+        from trashsort.drivers.sim import SimPlcIo
+        tmp, replay = self._temp_site({"driver": "robot_io", "virtual": True})
+        real_load = config.load_site
+        with mock.patch.object(config, "load_site", lambda p, check_files=True: real_load(p, check_files=False)):
+            rn, closers = server.build(server.parse_args(["--site", tmp, "--sim", replay]))
+        try:
+            self.assertEqual(rn.cell.c.air, 0.0)
+            self.assertTrue(rn.cell.virtual)
+            self.assertTrue(getattr(rn.cell.gripper, "virtual", False))
+            self.assertIsInstance(rn.cell.gripper.io, SimPlcIo)
+            self.assertIn(rn.cell.gripper.io, closers)
+        finally:
+            for c in closers:
+                c.close()
+
+    def test_real_build_virtual_with_fake_refuses(self):
+        """실물 + 가상 그리퍼 + fake 그리퍼: 켜지 않고, 이미 연 로봇·카메라를 닫는다."""
+        from unittest import mock
+        from trashsort import config
+        from trashsort.config import ConfigError
+        from trashsort.drivers import registry
+        closed = []
+        robot = type("R", (), {"close": lambda self: closed.append("robot"), "set_speed": lambda self, f: None})()
+        cam = type("C", (), {"close": lambda self: closed.append("camera")})()
+        tmp, _ = self._temp_site({"driver": "fake", "virtual": True})
+        real_load = config.load_site
+        with mock.patch.object(registry, "make_robot", return_value=robot), \
+                mock.patch.object(registry, "make_camera", return_value=cam), \
+                mock.patch.object(config, "load_site", lambda p, check_files=True: real_load(p, check_files=False)):
+            with self.assertRaises(ConfigError) as ctx:
+                server.build(server.parse_args(["--site", tmp]))
+        self.assertIn("로봇 I/O", str(ctx.exception))
+        self.assertEqual(sorted(closed), ["camera", "robot"])
+
     def test_robot_and_camera_closed_when_gripper_fails(self):
         """그리퍼(로봇 I/O) 연결이 실패하면 이미 연 로봇·카메라를 닫는다."""
         import os

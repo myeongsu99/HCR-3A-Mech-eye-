@@ -153,8 +153,9 @@ def drop_verdict(cls: str, counts: Dict[str, int], before) -> str:
     return "in" if before is None or n > before else "unchanged"
 
 
-def check_mode(real: bool, gripper) -> None:
-    if real and not getattr(gripper, "real", False):
+def check_mode(real: bool, gripper, virtual: bool = False) -> None:
+    """잡는 높이까지 내려가는 것은 진짜 그리퍼, 또는 가상 그리퍼 운전(플랜지 비움 + 실물 여유 검사)일 때만."""
+    if real and not virtual and not getattr(gripper, "real", False):
         raise ValueError("실제 모드(잡는 높이까지 하강)는 진짜 그리퍼가 있을 때만: 지금은 가짜 그리퍼")
 
 
@@ -260,6 +261,7 @@ class Shot:
     grasps: List[gp.Grasp]
     top: float
     objects: List
+    scene: Optional[object] = None       # 가상 그리퍼 운전: virtual_grip.Scene
 
 
 REMOVED_RADIUS = 40.0
@@ -278,8 +280,10 @@ class PickCell:
 
     def __init__(self, robot, camera, gripper, c: PickConfig, bins: Dict[str, Bin], home, mount, model_path: str,
                  conf: float, detect=None, camera_T=None, log=print, out_dir: Optional[str] = None,
-                 home_joint: Optional[List[float]] = None):
+                 home_joint: Optional[List[float]] = None, virtual: bool = False):
         self.robot, self.cam, self.gripper, self.c, self.bins = robot, camera, gripper, c, bins
+        self.virtual = virtual                 # 가상 그리퍼 운전: 홈 사진마다 가상 장면(물건·점구름)을 만든다
+        self.skip_xy: List = []                # 가상 모드에서 치운 자리(러너가 넣음)
         self.model_path, self.conf, self.log, self.out_dir = model_path, conf, log, out_dir
         self.detect = detect or vision.detect
         self.mount = mount
@@ -317,7 +321,13 @@ class PickCell:
             self.log(f"  {n}. {g.cls:<14} {g.state:<5}{tilt} 점수 {g.score:.2f} → {g.cls} 통")
         for i, why in rejected:
             self.log(f"  x {dets[i].cls}: {why}")
-        return Shot(vision.draw_grasps(img, dets, grasps, rejected, self.cam.K, T_cam, self.spec), grasps, top, objects)
+        scene = None
+        if self.virtual:
+            from . import virtual_grip as vg
+            keep = self.gripper.kept() if hasattr(self.gripper, "kept") else []
+            scene = vg.build_scene(dets, P, valid, img, self.cam.K, T_cam, table, keep=keep, skip_xy=self.skip_xy)
+        return Shot(vision.draw_grasps(img, dets, grasps, rejected, self.cam.K, T_cam, self.spec), grasps, top, objects,
+                    scene)
 
     def _objects(self, dets, T_cam, table, P, valid):
         """→ (가장 높은 물건 윗면 z, [(종류, 베이스 xy)]) — 잡기 후보가 없는 물건도 포함."""
@@ -380,7 +390,8 @@ class PickCell:
         words = {"in": "들어감", "unchanged": "개수 그대로(가려졌거나 안 들어감)", "missing": "안 보임"}
         self.log(f"  확인: {cls} 통 안 {counts or '비어 있음'} → {words[verdict]}"
                  + (f", 다른 종류 섞임 {others}" if others else "")
-                 + (" (공중 연습: 실제로 놓지 않았으니 안 보이는 게 정상)" if c.air > 0 else ""))
+                 + (" (공중 연습: 실제로 놓지 않았으니 안 보이는 게 정상)" if c.air > 0 else "")
+                 + (" (가상 그리퍼: 실제로 놓지 않았으니 안 보이는 게 정상)" if self.virtual else ""))
         return {"verdict": verdict, "counts": counts, "mixed": others, "image": path,
                 "camera": np.round(T_cam[:3, 3], 1).tolist(), "vis": vis}
 

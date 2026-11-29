@@ -140,5 +140,27 @@ class RegistryTest(unittest.TestCase):
         self.assertNotIn("plc", config.DRIVERS["gripper"])
 
 
+class VirtualSettingTests(unittest.TestCase):
+    def test_virtual_needs_robot_io_on_real(self):
+        from trashsort.drivers import registry
+        self.assertIn("로봇 I/O", registry.virtual_problem({"driver": "fake", "virtual": True}, sim=False))
+
+    def test_virtual_with_robot_io_on_real_is_fine(self):
+        from trashsort.drivers import registry
+        self.assertIsNone(registry.virtual_problem({"driver": "robot_io", "virtual": True}, sim=False))
+
+    def test_virtual_fake_allowed_in_sim(self):
+        from trashsort.drivers import registry
+        self.assertIsNone(registry.virtual_problem({"driver": "fake", "virtual": True}, sim=True))
+
+    def test_virtual_must_be_bool(self):
+        from trashsort.drivers import registry
+        self.assertIn("true 또는 false", registry.virtual_problem({"driver": "robot_io", "virtual": "yes"}, sim=True))
+
+    def test_no_virtual_is_fine(self):
+        from trashsort.drivers import registry
+        self.assertIsNone(registry.virtual_problem({"driver": "fake"}, sim=False))
+
+
 if __name__ == "__main__":
     unittest.main()

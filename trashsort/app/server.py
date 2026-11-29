@@ -162,6 +162,9 @@ def build(args):
             robot.set_speed(args.speed)
         cam = registry.make_camera(cfg, args.sim)
         opened.append(cam)
+        virtual_why = registry.virtual_problem(cfg.gripper, sim)
+        if virtual_why:
+            raise config.ConfigError(virtual_why)
         gripper = registry.make_gripper(cfg, sim)
         if getattr(gripper, "io", None) is not None:
             opened.append(gripper.io)
@@ -173,12 +176,16 @@ def build(args):
             except Exception:
                 pass
         raise
-    c = cell.PickConfig(air=100.0, tip_offset=tuple(vision.TIP_OFFSET))
-    cell.check_mode(False, gripper)
+    virtual = bool(cfg.gripper.get("virtual", False))
+    c = cell.PickConfig(air=0.0 if virtual else 100.0, tip_offset=tuple(vision.TIP_OFFSET))
     bins = cell.bins_from_config(cfg.bins)
+    if virtual:                                    # 가상 그리퍼 운전: 실물(플랜지 비움)도 잡는 높이까지, 판정은 3D
+        from ..core import grasp_plan, virtual_grip
+        gripper = virtual_grip.VirtualGripper(gripper, robot, grasp_plan.GripperSpec(), c, bins)
+    cell.check_mode(virtual, gripper, virtual=virtual)
     out_dir = cfg.path("output")
     factory = lambda log: cell.PickCell(robot, cam, gripper, c, bins, cfg.home, mount, cfg.model, 0.5,  # noqa: E731
-                                        log=log, out_dir=out_dir, home_joint=cfg.home_joint)
+                                        log=log, out_dir=out_dir, home_joint=cfg.home_joint, virtual=virtual)
     rn = runner.Runner(factory, robot, source="가상" if sim else "실물", mount=mount, workspace=cfg.workspace)
     from ..setup import report
     warning = report.run_warning(cfg.folder)

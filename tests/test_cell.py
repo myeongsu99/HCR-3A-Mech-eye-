@@ -459,6 +459,9 @@ class SafetyTests(unittest.TestCase):
             pp.check_mode(real=True, gripper=FakeGripper(delay=0.0))
         pp.check_mode(real=False, gripper=FakeGripper(delay=0.0))   # 공중 연습은 됨
 
+    def test_check_mode_allows_virtual(self):
+        pp.check_mode(real=True, gripper=FakeGripper(delay=0.0), virtual=True)   # 가상 그리퍼 운전: 하강 허용
+
     def test_fake_gripper_records(self):
         g = FakeGripper(delay=0.0)
         g.open(73.0)
