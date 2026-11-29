@@ -79,6 +79,18 @@ class Grasp:
     source: str = "A"
     reason: str = ""
     tilt: float = 0.0            # 물건 긴 축 둘레 기울기(도). +면 +닫는 방향(yaw) 손가락이 위, 몸통은 반대쪽으로 기움
+    alts: List["Grasp"] = field(default_factory=list)   # 잡기에 실패하면 다시 시도할 차선(점수 순, 서로 다름)
+
+
+MAX_ALTS = 6            # 차선 후보 수
+ALT_ANGLE = 15.0        # 차선끼리 닫는 방향이 이만큼 다르거나
+ALT_OFFSET = 10.0       # 긴 방향 위치가 이만큼 다르거나, 기울기가 다르면 다른 후보
+
+
+def distinct(a: Grasp, b: Grasp) -> bool:
+    """다시 시도할 만큼 다른 잡기인가: 닫는 방향(180° 주기) 15° 이상, 기울기 다름, 긴 방향 위치 10mm 이상."""
+    d = abs(a.yaw - b.yaw) % 180.0
+    return min(d, 180.0 - d) >= ALT_ANGLE - 1e-6 or a.tilt != b.tilt or abs(a.axis_off - b.axis_off) >= ALT_OFFSET - 1e-6
 
 
 def table_z_at(table, x, y) -> float:
@@ -362,7 +374,14 @@ def plan(dets: Sequence[Detection], depth: np.ndarray, K: np.ndarray, T_cam: np.
                   for g in gen(i, d.cls, footprints[i], centers_z[i], spec, d.conf)]
         ok = [g for g in graded if g.state]
         if ok:
-            grasps.append(max(ok, key=lambda g: g.score))
+            ranked = sorted(ok, key=lambda g: -g.score)
+            chosen = [ranked[0]]
+            for g in ranked[1:]:
+                if len(chosen) > MAX_ALTS:
+                    break
+                if all(distinct(g, c) for c in chosen):
+                    chosen.append(g)
+            grasps.append(replace(chosen[0], alts=chosen[1:]))
         else:
             hid = [g.reason for g in graded if g.reason.startswith("가려짐")]   # 다른 걸 먼저 집으면 풀림 → 먼저 알림
             why = Counter(g.reason for g in graded).most_common(1)

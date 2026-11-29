@@ -21,6 +21,28 @@ class SingleTests(unittest.TestCase):
         self.assertEqual(g.state, "clear")
         self.assertLess(abs(g.open_w - (2 * R + 2 * 5)), 4.0)
 
+    def test_alternatives_are_ranked_and_distinct(self):
+        grasps, _ = run([can_at()], ["can"])
+        g = grasps[0]
+        self.assertGreaterEqual(len(g.alts), 2)
+        self.assertLessEqual(len(g.alts), gp.MAX_ALTS)
+        scores = [a.score for a in g.alts]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertLessEqual(max(scores), g.score)
+        chosen = [g] + g.alts
+        for i, a in enumerate(chosen):
+            for b in chosen[:i]:
+                self.assertTrue(gp.distinct(a, b), (a.yaw, a.axis_off, a.tilt, b.yaw, b.axis_off, b.tilt))
+
+    def test_distinct_rules(self):
+        base = gp.Grasp(0, "can", np.zeros(3), 90.0, 75.0)
+        self.assertTrue(gp.distinct(base, gp.Grasp(0, "can", np.zeros(3), 105.0, 75.0)))
+        self.assertTrue(gp.distinct(base, gp.Grasp(0, "can", np.zeros(3), 90.0, 75.0, tilt=20.0)))
+        self.assertTrue(gp.distinct(base, gp.Grasp(0, "can", np.zeros(3), 90.0, 75.0, axis_off=10.0)))
+        self.assertFalse(gp.distinct(base, gp.Grasp(0, "can", np.zeros(3), 95.0, 75.0, axis_off=5.0)))
+        self.assertFalse(gp.distinct(gp.Grasp(0, "can", np.zeros(3), 178.0, 75.0),
+                                     gp.Grasp(0, "can", np.zeros(3), 3.0, 75.0)))     # 0°와 180°는 같은 닫는 방향
+
     def test_too_wide_rejected(self):
         grasps, rejected = run([can_at(ly=110.0, h=55.0)], ["can"])
         self.assertEqual(grasps, [])
