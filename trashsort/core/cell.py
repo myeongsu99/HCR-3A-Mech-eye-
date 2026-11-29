@@ -260,6 +260,12 @@ def _step_end(steps: List[Step], label: str) -> np.ndarray:
     return [s for s in steps if s.label == label][0].poses[-1]
 
 
+def _approach_end(steps: List[Step]) -> np.ndarray:
+    """하강 바로 앞 이동의 끝(처음 계획은 "접근", 재시도 계획은 "다른 자리로")."""
+    k = [s.label for s in steps].index("하강")
+    return [s for s in steps[:k] if s.kind == "move"][-1].poses[-1]
+
+
 def _line(a: np.ndarray, t: np.ndarray, label: str) -> Step:
     return Step("move", hm.interpolate(a, t, 0.0, motion.STEP_MM, motion.STEP_DEG) or [t], label=label)
 
@@ -267,17 +273,17 @@ def _line(a: np.ndarray, t: np.ndarray, label: str) -> Step:
 def retry_steps(cur: List[Step], new: List[Step]) -> List[Step]:
     """잡기 실패 뒤 다른 후보로: 벌리기 → 접근 높이로 상승 → 새 후보의 접근 자세로 → 새 후보의 하강부터 끝까지.
     cur = 닫기까지 실행한 계획, new = 차선 후보의 pick_sequence."""
-    down, pre = _step_end(cur, "하강"), _step_end(cur, "접근")
+    down, pre = _step_end(cur, "하강"), _approach_end(cur)
     k = [s.label for s in new].index("하강")
     width = [s for s in new if s.kind == "open"][0].arg
-    return [Step("open", [], width, "벌리기"), _line(down, pre, "상승"), _line(pre, _step_end(new, "접근"), "다른 자리로"),
+    return [Step("open", [], width, "벌리기"), _line(down, pre, "상승"), _line(pre, _approach_end(new), "다른 자리로"),
             *new[k:]]
 
 
 def giveup_steps(cur: List[Step]) -> List[Step]:
     """끝까지 못 잡음: 벌리고 접근 높이로 상승(그다음 홈은 러너가)."""
     return [Step("open", [], gp.GripperSpec().max_open, "벌리기"),
-            _line(_step_end(cur, "하강"), _step_end(cur, "접근"), "상승")]
+            _line(_step_end(cur, "하강"), _approach_end(cur), "상승")]
 
 
 @dataclass

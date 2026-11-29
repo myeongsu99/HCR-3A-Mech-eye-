@@ -491,6 +491,14 @@ class RetryStepTests(unittest.TestCase):
         self.assertEqual([s.label for s in r[3:]], [s.label for s in self.new[2:]])
         np.testing.assert_allclose(r[3].poses[-1], self.end(self.new, "하강"), atol=1e-9)
 
+    def test_second_retry_starts_from_retry_steps(self):
+        from dataclasses import replace
+        first = pp.retry_steps(self.cur, self.new)                  # "접근" 없음(벌리기·상승·다른 자리로·하강…)
+        third, _ = pp.pick_sequence(replace(CAN, yaw=0.0), HOME_T, pp.DEFAULT_BINS, cfg(), object_top=40.0)
+        r = pp.retry_steps(first, third)
+        np.testing.assert_allclose(r[1].poses[-1], first[2].poses[-1], atol=1e-9)   # 직전 접근 자세(다른 자리로 끝)로 상승
+        self.assertEqual(pp.giveup_steps(first)[1].poses[-1].tolist(), first[2].poses[-1].tolist())
+
     def test_giveup_steps_open_and_lift(self):
         r = pp.giveup_steps(self.cur)
         self.assertEqual([(s.kind, s.label) for s in r], [("open", "벌리기"), ("move", "상승")])
