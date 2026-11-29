@@ -74,6 +74,14 @@ module.exports = function (B) {
      [4, "지금 물건", "집으러 가는 물건의 종류와 위치"]],
     { lead: "한 사이클: 홈에서 찍기 → 물건 위 → 벌리기 → (공중) 닫기 → 종류별 통 위 → 놓기 → 통 안 확인 사진 → 홈",
       notes: "공중 연습에서는 한 사이클이 끝나면 그 물건을 손으로 치울 때까지 기다립니다. 치운 것을 사진으로 확인하면 다음 물건으로 갑니다." });
+  screen("가상 그리퍼 운전", SHOT("v1_virtual_grasp.png"),
+    [[1, 600, 400], [2, 170, 120], [3, 1455, 355], [4, 1395, 215]],
+    [[1, "가상 그리퍼와 물건", "로봇 자세에 단 평행 그리퍼가 홈 사진의 물건을 잡아 통에 놓음"],
+     [2, "판정 표시", "닫을 때마다 성공 또는 실패 이유(벌림 부족, 손가락·몸통이 닿음 등)"],
+     [3, "가상 잡기 수", "성공 / 시도 (화면을 켠 뒤 누적)"],
+     [4, "모드 표시", "실물(또는 가상) + 가상 그리퍼. 위쪽 파란 띠: 실물 로봇에는 그리퍼가 없음"]],
+    { lead: "실물 로봇(플랜지 비움)과 3D가 같이 움직이고, 잡았는지는 3D에서 확인합니다. 그리퍼 신호는 PLC 램프로 확인합니다.",
+      notes: "점구름(실물 카메라가 본 장면)은 3D 오른쪽 위 단추로 끄고 켭니다. 현장 설정 1단계에서 '가상 그리퍼로 잡기 확인'을 켭니다. 현장 설정을 끝낸 뒤 플랜지를 비우고 씁니다. 실물에서 처음 시작할 때 확인 창이 뜹니다. 실물 물건은 그대로 있으니, 화면에 '집는 통에서 빼 주세요'가 나오면 손으로 뺍니다. 판정은 기하 계산이며 실제 그리퍼 성공률이 아닙니다." });
   {
     const s = slide("CONTENT");
     title(s, "멈춤과 다시 시작");
@@ -122,20 +130,21 @@ module.exports = function (B) {
       ["C", "그리퍼 신호", "열기·닫기 2초 안 확인, 10번 반복, PLC STOP 때 실패 문구"],
       ["D", "운영", "세 종류 분류, 램프 변화, 사이클 시간, 물건 없음·통 밖 물건"],
       ["E", "정지와 안전", "정지·계속, 긴급정지, 화면 끊김, 펜던트 비상정지, 그리퍼 실패"],
-      ["F", "인도", "현장 폴더 백업, 문서 전달, 운영자 교육"],
+      ["F", "가상 그리퍼", "시작 확인 창, 같은 동작, 가상 잡기 결과, 손으로 빼기, 실물 여유 (쓰는 현장만)"],
+      ["G", "인도", "현장 폴더 백업, 문서 전달, 운영자 교육"],
     ];
     groups.forEach(([k, h, d], i) => {
-      const col = i % 3, row = Math.floor(i / 3);
-      const x = 0.6 + col * 4.1, y = 1.45 + row * 2.45;
-      s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y, w: 3.8, h: 2.15, rectRadius: 0.08, fill: { color: C.background2 },
+      const col = i % 4, row = Math.floor(i / 4), cw = 2.85;          // 4칸 × 2줄
+      const x = 0.6 + col * 3.08, y = 1.45 + row * 2.45;
+      s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y, w: cw, h: 2.15, rectRadius: 0.08, fill: { color: C.background2 },
         line: { color: "D5DED8", width: 0.75 }, objectName: "인수 시험 " + k });
       s.addShape(pres.shapes.OVAL, { x: x + 0.25, y: y + 0.25, w: 0.65, h: 0.65, fill: { color: C.accent1 },
         line: { type: "none" }, objectName: "묶음 " + k });
       s.addText(k, { x: x + 0.25, y: y + 0.25, w: 0.65, h: 0.65, fontSize: 22, bold: true, color: C.background1,
         align: "center", valign: "middle", margin: 0, isTextBox: true });
-      s.addText(h, { x: x + 1.05, y: y + 0.3, w: 2.6, h: 0.55, fontSize: 18, bold: true, color: C.text2, margin: 0,
+      s.addText(h, { x: x + 1.05, y: y + 0.3, w: cw - 1.2, h: 0.55, fontSize: 16, bold: true, color: C.text2, margin: 0,
         isTextBox: true, valign: "middle" });
-      s.addText(d, { x: x + 0.25, y: y + 1.05, w: 3.35, h: 1.0, fontSize: 13, color: C.text1, margin: 0,
+      s.addText(d, { x: x + 0.25, y: y + 1.05, w: cw - 0.45, h: 1.0, fontSize: 12, color: C.text1, margin: 0,
         isTextBox: true, valign: "top" });
     });
     s.addText("양식: docs/trashsort_인수시험.md — 항목별 방법·합격 기준·결과, 업체·고객 서명",

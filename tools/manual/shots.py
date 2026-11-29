@@ -97,7 +97,7 @@ def setup_shots(demo):
                        "gripper": {"driver": "robot_io", "open_do": 0, "close_do": 1, "open_di": 0, "close_di": 1}})
         s.robot.move_time = 0.0
         do("gripper_open")
-        shot("s2_connect_gripper", u + "connect")
+        shot("s2_connect_gripper", u + "connect", 9000, "1600,1120")     # 1단계 패널이 길어 화면을 늘림
         do("board_preview", {"six_mm": 145.5})
         shot("s3_handeye_preview", u + "handeye")
         do("handeye_start", {"six_mm": 145.5}, True)
@@ -161,6 +161,45 @@ def run_shots():
             c.close()
 
 
+def virtual_shots():
+    """가상 그리퍼 운전: 데모 현장 복사 + gripper.virtual true, 잡은 직후·놓은 직후에 멈추고 캡처."""
+    folder = os.path.join(WORK, "site_virtual")
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder)
+    with open(os.path.join("sites", "demo", "site.json"), encoding="utf-8") as f:
+        raw = json.load(f)
+    raw["gripper"] = {"driver": "robot_io", "open_do": 0, "close_do": 1, "open_di": 0, "close_di": 1, "virtual": True}
+    raw["camera"]["hand_eye"] = os.path.abspath(os.path.join("sites", "demo", raw["camera"]["hand_eye"]))
+    raw["model"] = os.path.abspath(os.path.join("sites", "demo", raw["model"]))
+    with open(os.path.join(folder, "site.json"), "w", encoding="utf-8") as f:
+        json.dump(raw, f)
+    rn, closers = server.build(server.parse_args(["--site", folder, "--sim", REPLAY]))
+    httpd, app = serve(rn, 8775)
+    u = "http://127.0.0.1:8775/"
+
+    def wait_log(pred, sec=240):
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < sec and not any(pred(line) for line in rn.snapshot()["log"]):
+            time.sleep(0.05)
+    try:
+        print(rn.start())
+        wait_log(lambda line: "가상 잡기" in line)
+        rn.pause("캡처")
+        time.sleep(0.5)
+        shot("v1_virtual_grasp", u)
+        print(rn.resume())
+        wait_log(lambda line: line.split(" ", 1)[-1].startswith("가상: ") and "통" in line)
+        rn.pause("캡처")
+        time.sleep(0.5)
+        shot("v2_virtual_placed", u)
+    finally:
+        rn.estop()
+        rn.join(10)
+        stop(httpd, app)
+        for c in closers:
+            c.close()
+
+
 def crop_shots():
     with open(os.path.join(HERE, "crops.json"), encoding="utf-8") as f:
         jobs = {name + "_crop": (name, tuple(box)) for name, box in json.load(f).items()}
@@ -181,6 +220,7 @@ def main():
     plan_shots()
     setup_shots(demo)
     run_shots()
+    virtual_shots()
     crop_shots()
     print(sorted(os.listdir(OUT)))
 
