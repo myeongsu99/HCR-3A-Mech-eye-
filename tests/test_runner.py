@@ -144,6 +144,8 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(self.r.start()[0])
         self.assertTrue(wait_for(lambda: self.r.snapshot()["state"] == "일시정지"))
         self.assertIn("그리퍼 열림 확인 실패", self.r.snapshot()["reason"])
+        err = [line for line in self.r.snapshot()["log"] if "확인 실패" in line]
+        self.assertTrue(err and all(" 오류: 그리퍼 열림 확인 실패" in line and "Error" not in line for line in err), err)
         del io.set_do                                         # 배선을 고침
         self.assertTrue(self.r.resume()[0])
         self.assertTrue(wait_for(lambda: "치워" in self.r.snapshot()["reason"]))
@@ -226,6 +228,21 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(snap["state"], "일시정지")
         self.assertEqual(snap["reason"], "화면 연결 끊김")
         self.assertEqual(len(s.moves), 0)
+        self.assertTrue(self.r.resume()[0])
+
+    def test_resume_while_analysis_finishes_says_to_wait(self):
+        """분석 중 일시정지 → 바로 [계속]: 분석이 끝나야 한다고 알려 주고, 끝난 뒤에는 계속된다."""
+        self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
+        slow = cell.shoot
+        cell.shoot = lambda: (time.sleep(3.0), slow())[1]
+        self.r.start()
+        time.sleep(0.2)
+        self.assertTrue(self.r.pause("사람이 정지")[0])
+        ok, msg = self.r.resume()
+        self.assertFalse(ok)
+        self.assertIn("분석", msg)
+        self.assertIn("다시 누르세요", msg)
+        self.assertTrue(wait_for(lambda: not self.r._worker.is_alive(), 5.0))
         self.assertTrue(self.r.resume()[0])
 
     def test_estop_flag_is_set_before_stop_is_sent(self):

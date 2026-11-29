@@ -19,8 +19,11 @@ import numpy as np
 from . import cell as pp
 from . import geometry as hm
 from . import kin, motion, vision
+from ..drivers.gripper import GripperError
+from ..drivers.hcr3a_io import IoError
 
 WAIT_SEC = 2.0
+OPERATOR_ERRORS = (GripperError, IoError)   # 운영자용 문구를 이미 가진 오류: 기록에 그대로
 NAMES = {"can": "캔", "paper_cup": "종이컵", "plastic_bottle": "페트병"}
 RESUME_MAX_MM = 120.0       # 멈춘 자리와 다음 목표가 이보다 멀면(펜던트로 옮김 등) 계속하지 않음
 
@@ -181,7 +184,7 @@ class Runner:
         if w is not None and w.is_alive():
             w.join(2.0)
             if w.is_alive():
-                return False, "앞 동작이 아직 끝나지 않음"
+                return False, "진행 중인 사진 분석이 끝나야 합니다 — 몇 초 뒤 다시 누르세요"
         with self._lock:
             if self._latched or self._state not in allowed:
                 return False, f"지금은 할 수 없음({self._state})"
@@ -206,7 +209,11 @@ class Runner:
             if not human:
                 self.log(f"일시정지: {exc}")
         except Exception as exc:                    # 카메라·모델 오류 등
-            self.log("오류: " + "".join(traceback.format_exception_only(type(exc), exc)).strip())
+            if isinstance(exc, OPERATOR_ERRORS):
+                text = str(exc)
+            else:                                   # 뜻밖의 오류는 종류도 남김
+                text = "".join(traceback.format_exception_only(type(exc), exc)).strip()
+            self.log("오류: " + text)
             with self._lock:
                 if self._stop_kind is None:
                     self._set("일시정지", f"오류: {exc}")
