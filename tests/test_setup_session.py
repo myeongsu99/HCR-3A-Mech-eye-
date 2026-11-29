@@ -135,6 +135,23 @@ class GripperSessionTests(SessionBase):
         self.assertTrue(ok, msg)
         self.assertEqual(self.s.snapshot()["gripper"]["state"], "닫힘")
 
+    def test_connect_saves_virtual_flag(self):
+        ok, msg = self.s.command("connect", self.connect_args(gripper=dict(self.IO, virtual=True)))
+        self.assertTrue(ok, msg)
+        self.assertIs(self.site_json()["gripper"]["virtual"], True)
+
+    def test_connect_refuses_virtual_with_fake_on_real(self):
+        s = SetupSession(os.path.join(self.tmp.name, "realsite"), sim=None,
+                         connect=lambda cfg, sim: self.fail("검사 전에 연결하면 안 됨"))
+        self.addCleanup(s.close)
+        ok, msg = s.command("connect", self.connect_args(gripper={"driver": "fake", "virtual": True}))
+        self.assertFalse(ok)
+        self.assertIn("로봇 I/O", msg)
+        import json
+        path = os.path.join(self.tmp.name, "realsite", "site.json")
+        saved = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+        self.assertNotIn("virtual", saved.get("gripper", {}))      # 거절한 설정은 저장되지 않는다
+
     def test_gripper_buttons_need_connection(self):
         ok, msg = self.s.command("gripper_open", {})
         self.assertFalse(ok)

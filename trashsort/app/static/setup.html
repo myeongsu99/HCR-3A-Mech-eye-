@@ -50,6 +50,8 @@
   #msg { min-height:1.4em; margin-top:6px; color:var(--warn); }
   #log { height:150px; overflow:auto; font:12px/1.4 ui-monospace, Consolas, monospace; white-space:pre-wrap; margin:0; }
   .hint { color:var(--sub); font-size:12px; margin:6px 0; }
+  label.check { display:flex; gap:6px; align-items:center; margin-top:10px; font-weight:600; }
+  label.check input { width:auto; margin:0; }
   .result { font:13px ui-monospace, Consolas, monospace; white-space:pre-wrap; margin-top:8px; }
 </style>
 </head>
@@ -142,6 +144,8 @@
             <div><label>닫힘 확인 DI</label><input id="c-close-di" type="number" min="0" max="15" step="1" value="1"></div>
           </div>
         </div>
+        <label class="check"><input type="checkbox" id="c-virtual"> 가상 그리퍼로 잡기 확인 — 실물 로봇은 플랜지를 비우고 잡는 높이까지 내려감</label>
+        <div class="hint">현장 설정(4단계 담는 통, 6단계 가리키기)은 끝점이 필요하니 먼저 끝낸 뒤 켭니다.</div>
         <button class="main" id="b-connect">연결 시험 · 저장</button>
         <div class="grid2" style="margin-top:8px">
           <button id="b-g-open">그리퍼 열기</button><button id="b-g-close">그리퍼 닫기</button>

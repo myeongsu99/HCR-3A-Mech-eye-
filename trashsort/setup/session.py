@@ -179,8 +179,11 @@ class SetupSession:
         for part, value in (("robot", robot), ("camera", camera), ("gripper", gripper)):
             if value.get("driver") not in config.DRIVERS[part]:
                 return False, f"{part}.driver: 모르는 이름 {value.get('driver')!r}"
+        from ..drivers import registry
+        why = registry.virtual_problem(gripper, bool(self.sim))
+        if why:
+            return False, why.replace("site.json의 ", "")
         if gripper["driver"] == "robot_io":
-            from ..drivers import registry
             try:
                 registry.gripper_io_settings(gripper)
             except config.ConfigError as exc:

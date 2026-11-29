@@ -52,6 +52,7 @@ function fillConnect(site) {
   for (const [id, key] of [["c-open-do", "open_do"], ["c-close-do", "close_do"], ["c-open-di", "open_di"], ["c-close-di", "close_di"]]) {
     if (g[key] != null) $(id).value = g[key];
   }
+  $("c-virtual").checked = g.virtual === true;
   showGripperIo();
 }
 
@@ -61,10 +62,11 @@ function showGripperIo() {
 $("c-gripper").addEventListener("change", showGripperIo);
 
 function gripperArgs() {
-  if ($("c-gripper").value !== "robot_io") return { driver: "fake" };
+  const virtual = $("c-virtual").checked;
+  if ($("c-gripper").value !== "robot_io") return { driver: "fake", virtual };
   const n = (id) => parseInt($(id).value, 10);
   return { driver: "robot_io", open_do: n("c-open-do"), close_do: n("c-close-do"),
-           open_di: n("c-open-di"), close_di: n("c-close-di") };
+           open_di: n("c-open-di"), close_di: n("c-close-di"), virtual };
 }
 
 function render(s) {
