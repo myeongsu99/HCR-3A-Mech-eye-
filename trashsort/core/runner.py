@@ -8,6 +8,8 @@
 이 화면은 안전 장치가 아니다. 비상 시 펜던트 비상정지.
 """
 import math
+import os
+import struct
 import threading
 import time
 import traceback
@@ -18,11 +20,12 @@ import numpy as np
 
 from . import cell as pp
 from . import geometry as hm
-from . import kin, motion, vision
+from . import clearance, kin, motion, vision
 from ..drivers.gripper import GripperError
 from ..drivers.hcr3a_io import IoError
 
 WAIT_SEC = 2.0
+CLOUD_MAX = 20000                           # 화면에 보내는 점구름 점 수 한도
 OPERATOR_ERRORS = (GripperError, IoError)   # 운영자용 문구를 이미 가진 오류: 기록에 그대로
 NAMES = {"can": "캔", "paper_cup": "종이컵", "plastic_bottle": "페트병"}
 RESUME_MAX_MM = 120.0       # 멈춘 자리와 다음 목표가 이보다 멀면(펜던트로 옮김 등) 계속하지 않음
@@ -79,6 +82,9 @@ class Runner:
         self._images = {}
         self._img_n = 0
         self._gone = []                             # 가상: 옮긴 물건 자리(같은 사진이라 실제로는 안 없어짐)
+        self._cloud = None                          # 가상 그리퍼 운전: (번호, 점구름 바이트) — 홈 사진마다
+        self._obstacles = None                      # 가상 그리퍼 운전: 실물 여유 검사 장애물(홈 사진마다)
+        self._cam_pts = None
         self.guarded = _GuardedRobot(self, robot)
         self.mover = motion.Mover(self.guarded, stop_requested=lambda: self._stop_kind is not None)
 
@@ -230,6 +236,50 @@ class Runner:
         self._wake.wait(sec)
         self._check()
 
+    def _virtual(self) -> bool:
+        return bool(getattr(self.cell, "virtual", False))
+
+    def _camera_points(self):
+        if self._cam_pts is None:
+            path = os.path.join(os.path.dirname(__file__), "..", "app", "static", "models", self.camera_mesh, "camera.stl")
+            self._cam_pts = clearance.load_stl_points(path) if self.mount is not None and os.path.isfile(path) \
+                else np.zeros((0, 3))
+        return self._cam_pts
+
+    def _clearance_problems(self, steps):
+        """가상 그리퍼 운전: 플랜지를 비운 실물 로봇의 플랜지 끝면·카메라 여유(경로 전체)."""
+        if self._obstacles is None:
+            return []
+        poses, labels = [], []
+        for s in steps:
+            if s.kind == "move":
+                poses += s.poses
+                labels += [s.label] * len(s.poses)
+        _, sols = kin.check_poses(self.robot.model, poses, self.robot.state().joint, kin.LINEAR_JOINT_STEP)
+        if len(sols) != len(poses):
+            return []                                # 못 푼 자세는 경로 검사(_kin_problems)가 이미 막음
+        return clearance.clearance_problems(poses, sols, self._obstacles, self.mount or (np.eye(4), None),
+                                            self._camera_points(), labels)
+
+    def _set_scene(self, scene) -> None:
+        g = self.cell.gripper
+        if hasattr(g, "set_scene"):
+            g.set_scene(scene)
+        self._obstacles = clearance.obstacles_from(self.workspace, self.cell.bins, self.cell.c, scene.points)
+        pts, cols = scene.points, scene.colors
+        if len(pts) > CLOUD_MAX:
+            k = np.linspace(0, len(pts) - 1, CLOUD_MAX).astype(int)
+            pts, cols = pts[k], cols[k]
+        data = struct.pack("<I", len(pts)) + np.asarray(pts, "<f4").tobytes() + np.asarray(cols, np.uint8).tobytes()
+        with self._lock:
+            n = (self._cloud[0] + 1) if self._cloud else 1
+            self._cloud = (n, data)
+
+    def cloud(self) -> Optional[bytes]:
+        """마지막 홈 사진 점구름: uint32 N + float32 xyz × N + uint8 rgb × N(리틀 엔디언). 없으면 None."""
+        with self._lock:
+            return self._cloud[1] if self._cloud else None
+
     def _kin_problems(self, steps):
         poses = [T for s in steps if s.kind == "move" for T in s.poses]
         problems, _ = kin.check_poses(self.robot.model, poses, self.robot.state().joint, kin.LINEAR_JOINT_STEP)
@@ -243,14 +293,23 @@ class Runner:
         while True:
             self._check()
             self._wset("실행", "홈 사진 찍고 분석 중(약 15초)")
+            if self._virtual():
+                self.cell.skip_xy = list(self._gone)
             shot = self.cell.shoot()
             self._put_image("home", shot.view)
+            if self._virtual() and getattr(shot, "scene", None) is not None:
+                self._set_scene(shot.scene)
             chosen = None
             for g in self._not_gone(shot.grasps):
                 steps, problems = self.cell.plan(g, shot.top)
                 bad = []
                 if not problems:
                     problems, bad = self._kin_problems(steps)
+                if not problems and self._virtual():
+                    why = self._clearance_problems(steps)
+                    if why:
+                        self.log(f"{NAMES.get(g.cls, g.cls)}: 건너뜀 — {why[0]}")
+                        continue
                 if problems:
                     self.log(f"{NAMES.get(g.cls, g.cls)}: 갈 수 없어 건너뜀 — {problems[0]}")
                     with self._lock:
@@ -293,13 +352,23 @@ class Runner:
                         g_.open(s.arg)
                     else:
                         g_.close(s.arg)
-                    if hasattr(g_, "state"):            # 램프로 확인하는 그리퍼: 확인됐으면 여기까지 옴
+                    if hasattr(g_, "state") and g_.state() is not None:   # 램프로 확인하는 그리퍼: 확인됐으면 여기까지 옴
                         self.log(f"그리퍼 {'열림' if s.kind == 'open' else '닫힘'} 확인")
+                    if getattr(g_, "virtual", False):
+                        self._log_virtual(g_, s.kind)
                 elif s.kind == "check":
                     r = self.cell.look_in_bin(s.arg)
                     self._put_image("check", r.get("vis"))
             p["i"] += 1
             p["j"] = 0
+
+    def _log_virtual(self, g_, kind: str) -> None:
+        if kind == "close" and g_.last is not None:
+            self.log("가상 잡기 성공" if g_.last.ok else f"가상 잡기 실패: {g_.last.reason}")
+        elif kind == "open" and g_.placed is not None:
+            cls, where = g_.placed
+            name = NAMES.get(cls, cls)
+            self.log(f"가상: {name} → {where[4:]} 통" if where.startswith("bin:") else f"가상: {name}이 통 밖에 떨어짐")
 
     def _not_gone(self, grasps):
         return [g for g in grasps
@@ -312,10 +381,11 @@ class Runner:
             self._gone.append(np.asarray(g.center, float)[:2].tolist())
             self.log(f"가상: {NAMES.get(g.cls, g.cls)}을 치운 것으로 침(사진은 그대로)")
             return
-        if self.cell.c.air <= 0:                   # 실제 모드: 물건이 옮겨졌으니 바로 다음
+        if self.cell.c.air <= 0 and not self._virtual():   # 실제 모드: 물건이 옮겨졌으니 바로 다음
             return
         name = NAMES.get(g.cls, g.cls)
-        self._wset("대기", f"{name}을 치워 주세요(공중 연습)")
+        self._wset("대기", f"가상 잡기 끝 — 실물 {name}을 집는 통에서 빼 주세요" if self._virtual()
+                   else f"{name}을 치워 주세요(공중 연습)")
         while True:
             self._sleep(self.wait_sec)
             shot = self.cell.look()                 # 가벼운 촬영(잡기 계획 없음): 확인 한 번 약 3초
@@ -373,7 +443,7 @@ class Runner:
                     if st.kind == "move":
                         path += [T[:3, 3].tolist() for T in st.poses[(p["j"] if k == p["i"] else 0):]]
             snap = {"source": self.source, "state": self._state, "reason": self._reason, "latched": self._latched,
-                    "mode": "공중 연습" if self.cell.c.air > 0 else "실제",
+                    "mode": "공중 연습" if self.cell.c.air > 0 else ("가상 그리퍼" if self._virtual() else "실제"),
                     "connected": s is not None, "warnings": list(s.warnings) if s is not None else [],
                     "target": self._target, "path": path, "bad": list(self._bad),
                     "log": list(self._logs), "images": {k: v[0] for k, v in self._images.items()},
@@ -388,4 +458,8 @@ class Runner:
         else:
             snap.update(servo=False, speed=None, position=None, orientation=None, joint=None, home_mm=None, frames=[],
                         camera=None)
+        g = self.cell.gripper
+        if self._virtual() and hasattr(g, "snapshot") and s is not None:
+            snap["vg"] = g.snapshot()
+            snap["cloud"] = self._cloud[0] if self._cloud else 0
         return snap

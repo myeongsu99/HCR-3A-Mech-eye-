@@ -361,3 +361,104 @@ class RunnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------- 가상 그리퍼 운전 ----------------
+from trashsort.core import grasp_plan as _gp       # noqa: E402
+from trashsort.core import virtual_grip as _vg     # noqa: E402
+
+VC = pp.PickConfig(air=0.0, tip_offset=(0.0, 0.0))
+
+
+VRZ = sim.HOME_ORI[2]                             # 홈 rz: 닫는 방향이 이 각도, 캔 긴 축은 그 직각
+
+
+def _can_scene(points=None):
+    a = np.radians(VRZ + 90.0)
+    T = np.eye(4)
+    T[:2, :2] = [[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]
+    T[:3, 3] = [300.0, -80.0, 32.5]
+    pts = np.zeros((0, 3)) if points is None else np.asarray(points, float)
+    return _vg.Scene([_vg.VObject("can", T, 120.0, 32.5, 32.5)], pts, np.full(len(pts), -1), np.zeros((len(pts), 3), np.uint8), 0.0)
+
+
+def _virtual_cycle():
+    down = pp.tool_T([300.0, -80.0, 27.5], VRZ, VRZ, 0.0, VC)
+    pre = down.copy()
+    pre[2, 3] += 80.0
+    over = pp.tool_T([240.0, -360.0, 135.0], VRZ, VRZ, 0.0, VC)
+    return [pp.Step("move", [pre], label="접근"), pp.Step("open", [], 75.0, "벌리기"),
+            pp.Step("move", [down], label="하강"), pp.Step("close", [], "strong", "닫기"),
+            pp.Step("move", [pre, over], label="통 위로"), pp.Step("open", [], 100.0, "놓기"),
+            pp.Step("move", [over, HOME_T], label="홈으로")]
+
+
+class VirtualRunnerTests(unittest.TestCase):
+    def tearDown(self):
+        if hasattr(self, "r"):
+            self.r.estop()
+            self.r.join(5.0)
+
+    def make(self, points=None, source="가상"):
+        from trashsort.drivers.gripper import FakeGripper
+        s = sim.FakeSession(move_time=0.02)
+        sh = shot([("can", 300, -80)])
+        sh.scene = _can_scene(points)
+        cell = FakeCell([sh], {"can": (_virtual_cycle(), [])})
+        cell.session = s
+        cell.c = VC
+        cell.virtual = True
+        cell.skip_xy = []
+        cell.gripper = _vg.VirtualGripper(FakeGripper(0.0), s, _gp.GripperSpec(), VC, cell.bins)
+        self.r = rn.Runner(lambda log: cell, s, wait_sec=0.05, source=source)
+        return self.r, s, cell
+
+    def logs(self):
+        return "\n".join(self.r.snapshot()["log"])
+
+    def test_virtual_logs_grasp_result_each_cycle(self):
+        r, s, cell = self.make()
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "가상: 캔 → can 통" in self.logs()), self.logs())
+        self.assertIn("가상 잡기 성공", self.logs())
+
+    def test_virtual_failure_does_not_pause(self):
+        r, s, cell = self.make()
+        cell.shots[0].scene = _vg.Scene([], np.zeros((0, 3)), np.zeros(0, int), np.zeros((0, 3), np.uint8), 0.0)
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "가상 잡기 실패: 손가락 사이에 물건 없음" in self.logs()), self.logs())
+        time.sleep(0.3)
+        self.assertNotEqual(r.snapshot()["state"], "일시정지")
+
+    def test_clearance_problem_skips_object(self):
+        g = np.linspace(-20, 20, 9)
+        tall = [[300 + a, -80 + b, 200.0] for a in g for b in g]
+        r, s, cell = self.make(points=tall)
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "건너뜀 — 실물 여유 부족" in self.logs()), self.logs())
+        self.assertEqual(len(s.moves), 0)
+
+    def test_real_virtual_asks_to_remove_by_hand(self):
+        r, s, cell = self.make(source="실물")
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: r.snapshot()["reason"] == "가상 잡기 끝 — 실물 캔을 집는 통에서 빼 주세요"),
+                        r.snapshot()["reason"])
+
+    def test_snapshot_has_vg_and_mode(self):
+        r, s, cell = self.make()
+        snap = r.snapshot()
+        self.assertEqual(snap["mode"], "가상 그리퍼")
+        self.assertIn("vg", snap)
+        self.assertEqual(snap["vg"]["tries"], 0)
+
+    def test_cloud_bytes_round_trip(self):
+        import struct
+        pts = [[300.0, -80.0, float(z)] for z in range(10)]
+        r, s, cell = self.make(points=[[600.0, 0.0, 0.0]] + pts)
+        self.assertIsNone(r.cloud())
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: r.snapshot().get("cloud")))
+        data = r.cloud()
+        n = struct.unpack("<I", data[:4])[0]
+        self.assertEqual(n, 11)
+        self.assertEqual(len(data), 4 + 15 * n)

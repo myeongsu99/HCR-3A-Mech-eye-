@@ -1,5 +1,6 @@
 """로컬 HTTP 서버: 화면 파일, 상태 흐름(SSE), 버튼 명령, 화면 연결 감시. 가짜 Runner로 시험."""
 import json
+import struct
 import threading
 import time
 import unittest
@@ -93,6 +94,15 @@ class ServerTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             self.post({"cmd": "jump"})
         self.assertEqual(cm.exception.code, 400)
+
+    def test_cloud_endpoint_404_then_bytes(self):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(self.base + "/cloud.bin", timeout=5)
+        self.assertEqual(cm.exception.code, 404)
+        self.runner.cloud = lambda: struct.pack("<I", 1) + bytes(15)
+        with urllib.request.urlopen(self.base + "/cloud.bin", timeout=5) as r:
+            self.assertEqual(r.headers["Content-Type"], "application/octet-stream")
+            self.assertEqual(len(r.read()), 19)
 
     def test_image_and_missing_image(self):
         with urllib.request.urlopen(self.base + "/img/home.jpg", timeout=5) as r:

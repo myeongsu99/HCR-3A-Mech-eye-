@@ -89,6 +89,12 @@ class Handler(BaseHTTPRequestHandler):
             self._file(p[len("/static/"):])
         elif p == "/events":
             self._events()
+        elif p == "/cloud.bin":                                     # 가상 그리퍼 운전: 홈 사진 점구름
+            data = getattr(self.app.runner, "cloud", lambda: None)()
+            if data is None:
+                self._send(404, b"no cloud", "text/plain")
+            else:
+                self._send(200, data, "application/octet-stream")
         elif re.fullmatch(r"/img/[a-z_]+\.jpg", p):
             data = self.app.runner.image(p[5:-4])
             if data is None:
