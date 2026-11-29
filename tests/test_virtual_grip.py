@@ -159,3 +159,105 @@ class ReleaseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StubRobot:
+    """state()가 정해 둔 플랜지 자세를 돌려준다."""
+    def __init__(self, T):
+        self.T = T
+
+    def state(self):
+        from types import SimpleNamespace
+        from trashsort.core import geometry as hm
+        pos, ori = hm.T_to_pose(self.T)
+        return SimpleNamespace(position=pos, orientation=ori, joint=[0.0] * 6)
+
+
+class VirtualGripperTests(unittest.TestCase):
+    BINS = {"can": cell.Bin(np.array([240.0, -360.0, 135.0]), -110.65)}
+
+    def make(self, inner=None):
+        from trashsort.drivers.gripper import FakeGripper
+        self.robot = StubRobot(T_at(300, -80, 27.5))
+        g = vg.VirtualGripper(inner or FakeGripper(0.0), self.robot, SPEC, C, self.BINS)
+        g.set_scene(scene_can())
+        return g
+
+    def test_close_delegates_then_judges(self):
+        from trashsort.drivers.gripper import IoGripper
+        from trashsort.drivers.sim import SimPlcIo
+        io = SimPlcIo(delay=0.0)
+        g = self.make(IoGripper(io, timeout=0.5))
+        g.open(75.0)
+        self.assertTrue(g.close("strong"))
+        self.assertEqual(io.do()[:2], [0, 1])
+        self.assertTrue(g.last.ok, g.last.reason)
+        self.assertEqual((g.tries, g.ok, g.held), (1, 1, 0))
+        self.assertEqual(g.state(), "닫힘")
+
+    def test_inner_failure_skips_judgement(self):
+        from trashsort.drivers.gripper import GripperError, IoGripper
+        from trashsort.drivers.sim import SimPlcIo
+        io = SimPlcIo(delay=0.0)
+        io.set_do = lambda n, on: None                     # PLC 응답 없음
+        g = self.make(IoGripper(io, timeout=0.05))
+        with self.assertRaises(GripperError):
+            g.close("strong")
+        self.assertEqual(g.tries, 0)
+        self.assertIsNone(g.last)
+
+    def test_held_object_follows_flange(self):
+        g = self.make()
+        g.open(75.0)
+        g.close("strong")
+        self.robot.T = T_at(350, -80, 127.5)                # 50mm 옆, 100mm 위로
+        o = g.snapshot()["objects"][0]
+        self.assertEqual(o["state"], "held")
+        T = np.array(o["T"]).reshape(4, 4)
+        np.testing.assert_allclose(T[:3, 3], [350, -80, 132.5], atol=1e-6)
+
+    def test_open_over_bin_places_object(self):
+        g = self.make()
+        g.open(75.0)
+        g.close("strong")
+        self.robot.T = T_at(240, -360, 140.0)
+        g.open(100.0)
+        self.assertIsNone(g.held)
+        self.assertEqual(g.scene.objects[0].state, "bin:can")
+        self.assertEqual(g.placed, ("can", "bin:can"))
+
+    def test_open_without_held_object_is_quiet(self):
+        g = self.make()
+        g.open(75.0)
+        self.assertIsNone(g.held)
+        self.assertIsNone(g.placed)
+        self.assertEqual(g.scene.objects[0].state, "table")
+
+    def test_close_twice_counts_twice_but_holds_once(self):
+        g = self.make()
+        g.open(75.0)
+        g.close("strong")
+        g.close("strong")
+        self.assertEqual(g.tries, 2)
+        self.assertEqual(g.held, 0)
+        self.assertEqual(sum(o.state == "held" for o in g.scene.objects), 1)
+
+    def test_failed_grasp_leaves_object_on_table(self):
+        g = self.make()
+        self.robot.T = T_at(300, -40, 27.5)
+        g.open(75.0)
+        g.close("strong")
+        self.assertFalse(g.last.ok)
+        self.assertIsNone(g.held)
+        self.assertEqual(g.scene.objects[0].state, "table")
+        self.assertEqual((g.tries, g.ok), (1, 0))
+
+    def test_snapshot_shape(self):
+        g = self.make()
+        g.open(75.0)
+        g.close("strong")
+        s = g.snapshot()
+        self.assertEqual(set(s), {"width", "flange_T", "objects", "mark", "tries", "ok"})
+        self.assertEqual(len(s["flange_T"]), 16)
+        self.assertTrue(s["mark"]["ok"])
+        self.assertEqual(s["mark"]["n"], 1)

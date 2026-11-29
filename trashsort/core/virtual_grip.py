@@ -206,3 +206,93 @@ def release(obj: VObject, bins: Dict[str, object], c, table_z: float) -> VObject
             return VObject(obj.cls, T, obj.length, obj.r, obj.r2, state=f"bin:{name}")
     T[2, 3] = table_z + r
     return VObject(obj.cls, T, obj.length, obj.r, obj.r2, state="table")
+
+
+# ---------------- 가상 그리퍼(드라이버) ----------------
+
+class VirtualGripper:
+    """실물 그리퍼 드라이버(inner, 예: PLC 램프 IoGripper)를 감싼다: 명령을 먼저 inner에 보내고(확인 실패는 그대로 올림),
+    그다음 같은 명령을 가상 그리퍼에 — 닫기는 로봇이 보고한 실제 플랜지 자세로 잡기 판정, 놓기는 잡은 물건을 내려놓음."""
+    real = False
+    virtual = True
+
+    def __init__(self, inner, robot, spec: gp.GripperSpec, c, bins: Dict[str, object]):
+        self.inner, self.robot, self.spec, self.c, self.bins = inner, robot, spec, c, bins
+        self.io = getattr(inner, "io", None)
+        self.scene: Optional[Scene] = None
+        self.width = spec.max_open
+        self.held: Optional[int] = None
+        self.rel: Optional[np.ndarray] = None
+        self.last: Optional[Judgement] = None
+        self.placed: Optional[tuple] = None        # 마지막 놓기에서 내려놓은 물건 (cls, state), 없으면 None
+        self.tries = 0
+        self.ok = 0
+
+    # 장면
+    def set_scene(self, scene: Scene) -> None:
+        if self.held is not None and self.scene is not None:      # 들고 있는 물건은 새 장면에서도 같은 것
+            held = self.scene.objects[self.held]
+            if held not in scene.objects:
+                scene.objects.insert(0, held)
+            self.held = scene.objects.index(held)
+        self.scene = scene
+
+    def kept(self) -> List[VObject]:
+        """새 홈 사진에서도 유지할 물건(잡힌 것, 통 안에 있는 것)."""
+        return [o for o in (self.scene.objects if self.scene else []) if o.state != "table"]
+
+    def _flange_T(self) -> np.ndarray:
+        from . import geometry as hm
+        s = self.robot.state()
+        return hm.pose_to_T(s.position, s.orientation)
+
+    # 명령
+    def open(self, width_mm: float) -> None:
+        self.inner.open(width_mm)
+        self.placed = None
+        if self.held is not None and self.scene is not None:
+            o = self.scene.objects[self.held]
+            moved = VObject(o.cls, self._flange_T() @ self.rel, o.length, o.r, o.r2, "held")
+            out = release(moved, self.bins, self.c, self.scene.table_z)
+            self.scene.objects[self.held] = out
+            self.placed = (out.cls, out.state)
+            self.held, self.rel = None, None
+        self.width = float(width_mm)
+
+    def close(self, force: str) -> bool:
+        result = self.inner.close(force)
+        if self.scene is None:
+            return result
+        T = self._flange_T()
+        j = judge_grasp(T, self.width, self.scene, self.spec, self.c)
+        self.tries += 1
+        self.last = j
+        if j.ok:
+            self.ok += 1
+            if self.held is None:
+                o = self.scene.objects[j.target]
+                o.state = "held"
+                self.held, self.rel = j.target, np.linalg.inv(T) @ o.T
+        return result
+
+    def state(self):
+        return self.inner.state() if hasattr(self.inner, "state") else None
+
+    def disconnect(self) -> None:
+        if hasattr(self.inner, "disconnect"):
+            self.inner.disconnect()
+
+    # 화면
+    def snapshot(self) -> dict:
+        T = self._flange_T()
+        objs = []
+        for i, o in enumerate(self.scene.objects if self.scene else []):
+            To = T @ self.rel if i == self.held else o.T
+            objs.append({"cls": o.cls, "T": np.asarray(To, float).flatten().tolist(), "length": o.length,
+                         "r": o.r, "r2": o.r2, "state": o.state})
+        mark = None
+        if self.last is not None:
+            mark = {"p": np.asarray(self.last.point, float).tolist(), "ok": self.last.ok, "reason": self.last.reason,
+                    "n": self.tries}
+        return {"width": self.width, "flange_T": T.flatten().tolist(), "objects": objs, "mark": mark,
+                "tries": self.tries, "ok": self.ok}
