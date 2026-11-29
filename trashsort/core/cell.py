@@ -256,6 +256,30 @@ def pick_sequence(g: gp.Grasp, home_T: np.ndarray, bins: Dict[str, Bin], c: Pick
     return steps, path_problems(poses, list(home_pos), q_start=q_start, labels=labels, model=model)
 
 
+def _step_end(steps: List[Step], label: str) -> np.ndarray:
+    return [s for s in steps if s.label == label][0].poses[-1]
+
+
+def _line(a: np.ndarray, t: np.ndarray, label: str) -> Step:
+    return Step("move", hm.interpolate(a, t, 0.0, motion.STEP_MM, motion.STEP_DEG) or [t], label=label)
+
+
+def retry_steps(cur: List[Step], new: List[Step]) -> List[Step]:
+    """잡기 실패 뒤 다른 후보로: 벌리기 → 접근 높이로 상승 → 새 후보의 접근 자세로 → 새 후보의 하강부터 끝까지.
+    cur = 닫기까지 실행한 계획, new = 차선 후보의 pick_sequence."""
+    down, pre = _step_end(cur, "하강"), _step_end(cur, "접근")
+    k = [s.label for s in new].index("하강")
+    width = [s for s in new if s.kind == "open"][0].arg
+    return [Step("open", [], width, "벌리기"), _line(down, pre, "상승"), _line(pre, _step_end(new, "접근"), "다른 자리로"),
+            *new[k:]]
+
+
+def giveup_steps(cur: List[Step]) -> List[Step]:
+    """끝까지 못 잡음: 벌리고 접근 높이로 상승(그다음 홈은 러너가)."""
+    return [Step("open", [], gp.GripperSpec().max_open, "벌리기"),
+            _line(_step_end(cur, "하강"), _step_end(cur, "접근"), "상승")]
+
+
 @dataclass
 class Shot:
     """홈에서 찍은 한 장의 결과. objects = 검출된 모든 물건의 (종류, 베이스 xy), 잡기 후보가 없는 것도 포함."""

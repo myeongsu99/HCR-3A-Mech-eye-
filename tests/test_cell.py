@@ -471,6 +471,33 @@ class SafetyTests(unittest.TestCase):
 
 
 
+class RetryStepTests(unittest.TestCase):
+    @staticmethod
+    def end(steps, label):
+        return [s for s in steps if s.label == label][0].poses[-1]
+
+    def setUp(self):
+        from dataclasses import replace
+        self.cur, _ = pp.pick_sequence(CAN, HOME_T, pp.DEFAULT_BINS, cfg(), object_top=40.0)
+        self.new, _ = pp.pick_sequence(replace(CAN, yaw=45.0), HOME_T, pp.DEFAULT_BINS, cfg(), object_top=40.0)
+
+    def test_retry_steps_lift_move_then_new_descent(self):
+        r = pp.retry_steps(self.cur, self.new)
+        self.assertEqual([s.label for s in r[:3]], ["벌리기", "상승", "다른 자리로"])
+        self.assertEqual(r[0].kind, "open")
+        self.assertAlmostEqual(r[0].arg, self.new[1].arg)
+        np.testing.assert_allclose(r[1].poses[-1], self.end(self.cur, "접근"), atol=1e-9)
+        np.testing.assert_allclose(r[2].poses[-1], self.end(self.new, "접근"), atol=1e-9)
+        self.assertEqual([s.label for s in r[3:]], [s.label for s in self.new[2:]])
+        np.testing.assert_allclose(r[3].poses[-1], self.end(self.new, "하강"), atol=1e-9)
+
+    def test_giveup_steps_open_and_lift(self):
+        r = pp.giveup_steps(self.cur)
+        self.assertEqual([(s.kind, s.label) for s in r], [("open", "벌리기"), ("move", "상승")])
+        self.assertAlmostEqual(r[0].arg, gp.GripperSpec().max_open)
+        np.testing.assert_allclose(r[1].poses[-1], self.end(self.cur, "접근"), atol=1e-9)
+
+
 class PrototypeParityTests(unittest.TestCase):
     """같은 잡기·홈·통·장착이면 시제품(spike/vision/pick_place.py)과 모든 자세가 같다. 시제품이 남아 있는 동안만.
     다른 점 하나: 수직 잡기의 하강 끝은 잡기 계획대로 손가락 끝이 gp.TIP_BELOW 더 아래(시제품은 잡는 높이에서 멈춤)."""
