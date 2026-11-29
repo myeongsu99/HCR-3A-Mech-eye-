@@ -1,17 +1,26 @@
 {
   "version": "1.0.0",
-  "lastScanned": 1794487790032,
+  "lastScanned": 1795927248537,
   "projectRoot": "C:\\Users\\135\\Documents\\GitHub\\HCR-3A(Mech-eye)",
   "techStack": {
-    "languages": [],
+    "languages": [
+      {
+        "name": "Python",
+        "version": null,
+        "confidence": "high",
+        "markers": [
+          "pyproject.toml"
+        ]
+      }
+    ],
     "frameworks": [],
     "packageManager": null,
     "runtime": null
   },
   "build": {
     "buildCommand": null,
-    "testCommand": null,
-    "lintCommand": null,
+    "testCommand": "pytest",
+    "lintCommand": "ruff check",
     "devCommand": null,
     "scripts": {}
   },
@@ -25,7 +34,8 @@
     "isMonorepo": false,
     "workspaces": [],
     "mainDirectories": [
-      "docs"
+      "docs",
+      "tests"
     ],
     "gitBranches": {
       "defaultBranch": "main",
@@ -37,31 +47,49 @@
     "docs": {
       "path": "docs",
       "purpose": "Documentation",
-      "fileCount": 0,
-      "lastAccessed": 1794487790008,
-      "keyFiles": []
+      "fileCount": 3,
+      "lastAccessed": 1795927248509,
+      "keyFiles": [
+        "trashsort_매뉴얼.pptx",
+        "trashsort_사양서.md",
+        "trashsort_인수시험.md"
+      ]
     },
     "programs": {
       "path": "programs",
       "purpose": null,
       "fileCount": 2,
-      "lastAccessed": 1794487790009,
+      "lastAccessed": 1795927248509,
       "keyFiles": [
         "practice1.json"
       ]
+    },
+    "runs": {
+      "path": "runs",
+      "purpose": null,
+      "fileCount": 0,
+      "lastAccessed": 1795927248510,
+      "keyFiles": []
+    },
+    "sites": {
+      "path": "sites",
+      "purpose": null,
+      "fileCount": 0,
+      "lastAccessed": 1795927248511,
+      "keyFiles": []
     },
     "spike": {
       "path": "spike",
       "purpose": null,
       "fileCount": 0,
-      "lastAccessed": 1794487790009,
+      "lastAccessed": 1795927248511,
       "keyFiles": []
     },
     "teach": {
       "path": "teach",
       "purpose": null,
       "fileCount": 6,
-      "lastAccessed": 1794487790009,
+      "lastAccessed": 1795927248511,
       "keyFiles": [
         "remote_path.py",
         "teach_motion.py",
@@ -70,209 +98,351 @@
         "teach_program.py"
       ]
     },
+    "tests": {
+      "path": "tests",
+      "purpose": "Test files",
+      "fileCount": 32,
+      "lastAccessed": 1795927248512,
+      "keyFiles": [
+        "scenes.py",
+        "test_board.py",
+        "test_cell.py",
+        "test_checks.py",
+        "test_config.py"
+      ]
+    },
+    "trashsort": {
+      "path": "trashsort",
+      "purpose": null,
+      "fileCount": 3,
+      "lastAccessed": 1795927248512,
+      "keyFiles": [
+        "config.py",
+        "__init__.py",
+        "__main__.py"
+      ]
+    },
     "teach\\tests": {
       "path": "teach\\tests",
       "purpose": "Test files",
       "fileCount": 5,
-      "lastAccessed": 1794487790010,
+      "lastAccessed": 1795927248513,
       "keyFiles": [
         "test_teach_motion.py",
         "test_teach_panel.py",
         "test_teach_player.py"
       ]
+    },
+    "trashsort\\app": {
+      "path": "trashsort\\app",
+      "purpose": "Application code",
+      "fileCount": 2,
+      "lastAccessed": 1795927248514,
+      "keyFiles": [
+        "server.py",
+        "__init__.py"
+      ]
     }
   },
   "hotPaths": [
     {
-      "path": "spike/camera/capture_once.py",
-      "accessCount": 1,
-      "lastAccessed": 1794397075967,
+      "path": "HCR-3A_정리.md",
+      "accessCount": 5.390472479263575,
+      "lastAccessed": 1795682664075,
       "type": "file"
     },
     {
-      "path": "spike/camera/live_view.py",
-      "accessCount": 1,
-      "lastAccessed": 1794397235051,
+      "path": "spike/calib/hand_eye_collect.py",
+      "accessCount": 4.0325646612343435,
+      "lastAccessed": 1795605595581,
       "type": "file"
     },
     {
-      "path": "spike/camera/output/exposure_sweep/final.png",
-      "accessCount": 1,
-      "lastAccessed": 1794397736582,
+      "path": "spike/vision/test_grasp_plan.py",
+      "accessCount": 1.892690415363063,
+      "lastAccessed": 1795606522191,
       "type": "file"
     },
     {
-      "path": "spike/camera/output/exposure_sweep/exposure_08.0ms.png",
-      "accessCount": 1,
-      "lastAccessed": 1794397737221,
+      "path": "spike/vision/test_pick_place.py",
+      "accessCount": 14.283194056182296,
+      "lastAccessed": 1795606544111,
       "type": "file"
     },
     {
-      "path": "spike/camera/output/exposure_sweep/final_7ms.png",
-      "accessCount": 1,
-      "lastAccessed": 1794397899423,
+      "path": "spike/vision/pick_place.py",
+      "accessCount": 22.089710581435487,
+      "lastAccessed": 1795661943454,
       "type": "file"
     },
     {
-      "path": "hand_eye_calibration.py",
-      "accessCount": 1,
-      "lastAccessed": 1794475891653,
+      "path": "spike/sim/index.html",
+      "accessCount": 2.9227946048705005,
+      "lastAccessed": 1795604779857,
       "type": "file"
     },
     {
-      "path": ".venv/Lib/site-packages/mecheye/area_scan_3d_camera_utils.py",
-      "accessCount": 1,
-      "lastAccessed": 1794475906980,
-      "type": "file"
-    },
-    {
-      "path": "spike/camera/board_placement.py",
-      "accessCount": 1.999794804563812,
-      "lastAccessed": 1794476314514,
-      "type": "file"
-    },
-    {
-      "path": "spike/camera/output/board_placement.png",
-      "accessCount": 1.999745541467314,
-      "lastAccessed": 1794476331529,
-      "type": "file"
-    },
-    {
-      "path": "spike/calib/make_charuco.py",
-      "accessCount": 1,
-      "lastAccessed": 1794476732965,
-      "type": "file"
-    },
-    {
-      "path": "spike/calib/board/charuco_7x5_25mm_A4.png",
-      "accessCount": 1,
-      "lastAccessed": 1794476744192,
-      "type": "file"
-    },
-    {
-      "path": "spike/calib/check_charuco.py",
-      "accessCount": 1.9998334258981045,
-      "lastAccessed": 1794477066100,
-      "type": "file"
-    },
-    {
-      "path": "spike/calib/output/charuco_check.png",
-      "accessCount": 2.5905161187478827,
-      "lastAccessed": 1794542569106,
-      "type": "file"
-    },
-    {
-      "path": "spike/robot/step1_query.py",
-      "accessCount": 1,
-      "lastAccessed": 1794477403875,
-      "type": "file"
-    },
-    {
-      "path": "spike/robot/step2_speed.py",
-      "accessCount": 1,
-      "lastAccessed": 1794477619300,
-      "type": "file"
-    },
-    {
-      "path": "spike/robot/spike_direct_teach_monitor.py",
-      "accessCount": 1,
-      "lastAccessed": 1794480702494,
-      "type": "file"
-    },
-    {
-      "path": "spike/robot/logs/spike_teach_20261112_195645.png",
-      "accessCount": 1,
-      "lastAccessed": 1794481054956,
-      "type": "file"
-    },
-    {
-      "path": "docs/superpowers/specs/2026-11-12-teach-replay-design.md",
-      "accessCount": 4.994220813382107,
-      "lastAccessed": 1794481482823,
-      "type": "file"
-    },
-    {
-      "path": "docs/superpowers/plans/2026-11-12-teach-replay.md",
-      "accessCount": 1,
-      "lastAccessed": 1794481461693,
-      "type": "file"
-    },
-    {
-      "path": ".superpowers/sdd/2026-11-12-teach-replay/task-1-brief.md",
-      "accessCount": 1,
-      "lastAccessed": 1794481600453,
-      "type": "file"
-    },
-    {
-      "path": "teach/teach_program.py",
-      "accessCount": 1,
-      "lastAccessed": 1794481645261,
-      "type": "file"
-    },
-    {
-      "path": "teach/remote_path.py",
-      "accessCount": 1,
-      "lastAccessed": 1794481690647,
-      "type": "file"
-    },
-    {
-      "path": "teach/teach_motion.py",
-      "accessCount": 1,
-      "lastAccessed": 1794481691398,
-      "type": "file"
-    },
-    {
-      "path": "teach/teach_player.py",
-      "accessCount": 1.9999000201220327,
-      "lastAccessed": 1794481776480,
+      "path": "spike/point/go_home.py",
+      "accessCount": 1.4606320430462434,
+      "lastAccessed": 1795605596574,
       "type": "file"
     },
     {
       "path": "teach/teach_panel.py",
       "accessCount": 1,
-      "lastAccessed": 1794481869796,
-      "type": "file"
+      "lastAccessed": 1795604592188,
+      "type": "directory"
     },
     {
-      "path": "teach/tests/test_teach_panel.py",
+      "path": "spike/sim",
       "accessCount": 1,
-      "lastAccessed": 1794481886744,
-      "type": "file"
+      "lastAccessed": 1795604771172,
+      "type": "directory"
     },
     {
-      "path": "HCR-3A_정리.md",
-      "accessCount": 5.058859836736298,
-      "lastAccessed": 1794554544517,
-      "type": "file"
-    },
-    {
-      "path": "spike/calib/test_handeye_math.py",
+      "path": "spike/gui/test_kin.py",
       "accessCount": 1,
-      "lastAccessed": 1794554933588,
+      "lastAccessed": 1795605877655,
       "type": "file"
     },
     {
-      "path": "spike/calib/handeye_math.py",
+      "path": "spike/gui/kin.py",
+      "accessCount": 3.99872113765816,
+      "lastAccessed": 1795606064523,
+      "type": "file"
+    },
+    {
+      "path": "spike/gui/test_meshes.py",
       "accessCount": 1,
-      "lastAccessed": 1794554976773,
+      "lastAccessed": 1795606285370,
       "type": "file"
     },
     {
-      "path": "spike/calib/test_hand_eye_collect.py",
-      "accessCount": 1.9993597899758524,
-      "lastAccessed": 1794555141223,
-      "type": "file"
-    },
-    {
-      "path": "spike/calib/hand_eye_collect.py",
+      "path": "spike/gui/tools/step_to_mesh.py",
       "accessCount": 1,
-      "lastAccessed": 1794555127105,
+      "lastAccessed": 1795606360894,
       "type": "file"
     },
     {
-      "path": "spike/calib/hand_eye_solve.py",
+      "path": "spike/gui/sim.py",
+      "accessCount": 1.6454762171521984,
+      "lastAccessed": 1795661372131,
+      "type": "file"
+    },
+    {
+      "path": "spike/gui/test_runner.py",
+      "accessCount": 4.3850466047907615,
+      "lastAccessed": 1795656300675,
+      "type": "file"
+    },
+    {
+      "path": "spike/gui/runner.py",
+      "accessCount": 10.926982764775973,
+      "lastAccessed": 1795608569744,
+      "type": "file"
+    },
+    {
+      "path": "spike/gui/test_server.py",
+      "accessCount": 1.9993156631766196,
+      "lastAccessed": 1795607084227,
+      "type": "file"
+    },
+    {
+      "path": "spike/gui/server.py",
+      "accessCount": 1.9877210220243007,
+      "lastAccessed": 1795608570256,
+      "type": "file"
+    },
+    {
+      "path": "spike/gui/static/index.html",
+      "accessCount": 3.976786758550968,
+      "lastAccessed": 1795608571430,
+      "type": "file"
+    },
+    {
+      "path": "spike/gui/static/app.js",
+      "accessCount": 1.9890790793410518,
+      "lastAccessed": 1795608571993,
+      "type": "file"
+    },
+    {
+      "path": "spike/gui/tools/camera_to_mesh.py",
+      "accessCount": 1.9769233834324753,
+      "lastAccessed": 1795658115704,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-11-26-trashsort-structure-design.md",
+      "accessCount": 3.9969256350690285,
+      "lastAccessed": 1795660680501,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-11-26-trashsort-structure.md",
       "accessCount": 1,
-      "lastAccessed": 1794555159366,
+      "lastAccessed": 1795661175537,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/core/motion.py",
+      "accessCount": 1,
+      "lastAccessed": 1795661872623,
+      "type": "file"
+    },
+    {
+      "path": "tests/test_server.py",
+      "accessCount": 1.1186406233763582,
+      "lastAccessed": 1795928685568,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/app/server.py",
+      "accessCount": 1,
+      "lastAccessed": 1795682213524,
+      "type": "directory"
+    },
+    {
+      "path": "trashsort/drivers/hcr3a.py",
+      "accessCount": 1.999991776933577,
+      "lastAccessed": 1795682514266,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-11-26-trashsort-setup-design.md",
+      "accessCount": 2.999837331273314,
+      "lastAccessed": 1795683341733,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-11-26-trashsort-setup.md",
+      "accessCount": 1.9998845062074389,
+      "lastAccessed": 1795684521720,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/setup/session.py",
+      "accessCount": 1.9780682912410406,
+      "lastAccessed": 1795687769980,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/app/static/view3d.js",
+      "accessCount": 1,
+      "lastAccessed": 1795685081469,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/app/static/setup.html",
+      "accessCount": 1,
+      "lastAccessed": 1795685137903,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/app/static/setup.js",
+      "accessCount": 1,
+      "lastAccessed": 1795685138810,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/setup/teach.py",
+      "accessCount": 1,
+      "lastAccessed": 1795686482482,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-11-26-trashsort-layout-design.md",
+      "accessCount": 1,
+      "lastAccessed": 1795690021523,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-11-26-trashsort-layout.md",
+      "accessCount": 1,
+      "lastAccessed": 1795690197018,
+      "type": "file"
+    },
+    {
+      "path": "tests/test_hcr3a_io.py",
+      "accessCount": 1.9997273832306126,
+      "lastAccessed": 1795745745979,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/drivers/hcr3a_io.py",
+      "accessCount": 1,
+      "lastAccessed": 1795745737640,
+      "type": "file"
+    },
+    {
+      "path": "tests/test_io_gripper.py",
+      "accessCount": 1,
+      "lastAccessed": 1795745767126,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/drivers/gripper.py",
+      "accessCount": 1,
+      "lastAccessed": 1795745798734,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/core/runner.py",
+      "accessCount": 2.462681466850521,
+      "lastAccessed": 1795928432245,
+      "type": "file"
+    },
+    {
+      "path": "docs/trashsort_사양서.md",
+      "accessCount": 1.9999364314388681,
+      "lastAccessed": 1795747857666,
+      "type": "file"
+    },
+    {
+      "path": "docs/trashsort_인수시험.md",
+      "accessCount": 1,
+      "lastAccessed": 1795747900294,
+      "type": "file"
+    },
+    {
+      "path": "trashsort",
+      "accessCount": 1,
+      "lastAccessed": 1795756346535,
+      "type": "directory"
+    },
+    {
+      "path": "docs",
+      "accessCount": 1,
+      "lastAccessed": 1795756346809,
+      "type": "directory"
+    },
+    {
+      "path": "tests/test_runner.py",
+      "accessCount": 1.9982724607379283,
+      "lastAccessed": 1795928393579,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-11-29-trashsort-virtual-gripper-design.md",
+      "accessCount": 1.9998639791174944,
+      "lastAccessed": 1795930355214,
+      "type": "file"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-11-29-trashsort-virtual-gripper.md",
+      "accessCount": 1.9999167776662825,
+      "lastAccessed": 1795931554573,
+      "type": "file"
+    },
+    {
+      "path": "tests/test_virtual_grip.py",
+      "accessCount": 1,
+      "lastAccessed": 1795931807554,
+      "type": "file"
+    },
+    {
+      "path": "trashsort/core/virtual_grip.py",
+      "accessCount": 1.9999269173603085,
+      "lastAccessed": 1795931859850,
       "type": "file"
     }
   ],

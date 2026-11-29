@@ -1,0 +1,208 @@
+"""가상 그리퍼 운전: 홈 사진으로 만든 가상 장면(물건·점구름), 닫기 순간의 잡기 판정, 놓기.
+
+실물 로봇에는 그리퍼가 없고(플랜지 비움), 3D 화면의 같은 자세에 평행 그리퍼(GripperSpec)를 단 것으로 친다.
+판정은 기하 계산이다(물리 시뮬레이션 아님): 벌림, 잡는 위치, 손가락·몸통이 다른 점에 닿는지.
+좌표는 로봇 베이스 mm, z 위. 플랜지 좌표: x = 닫는 방향, z = 손가락 방향(cell.tool_T와 같음).
+"""
+import math
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence
+
+import numpy as np
+
+from . import grasp_plan as gp
+
+FIND_R = 30.0           # 손가락 가운데에서 이 수평 거리 안의 물건만 대상
+WIDTH_MARGIN = 2.0      # 벌릴 때 물건 양쪽에 있어야 할 틈
+HEIGHT_MARGIN = 5.0     # 손가락 끝이 물건 가운데(가장 넓은 선)보다 이만큼 아래
+HIT_POINTS = 15         # 손가락·몸통 안에 이보다 많은 점이 있으면 닿음
+FLOOR_GAP = 3.0         # 손가락 끝이 작업대 + 이만큼보다 아래면 닿음
+CUP_R = (25.0, 36.5)    # 종이컵 좁은 쪽·넓은 쪽 반지름(아랫지름 50, 윗지름 73)
+MIN_DEPTH_PX = 50       # 뎁스 있는 마스크 화소가 이보다 적으면 가상 물건을 만들지 않음
+SKIP_R = 40.0           # 치운 자리(가상 모드)에서 이 거리 안의 검출은 만들지 않음
+NAMES = {"can": "캔", "paper_cup": "종이컵", "plastic_bottle": "페트병"}
+
+
+@dataclass
+class VObject:
+    cls: str
+    T: np.ndarray            # 4×4, x = 긴 축(종이컵은 x+ 쪽이 넓음), 원점 = 가운데
+    length: float
+    r: float                 # 반지름(종이컵은 x− 좁은 쪽)
+    r2: float                # 종이컵 x+ 넓은 쪽 반지름, 원통은 r와 같음
+    state: str = "table"     # "table" | "held" | "bin:<cls>"
+
+    def radius_at(self, s: float) -> float:
+        """긴 축 위치 s(가운데 0)의 반지름."""
+        f = min(max(s / self.length + 0.5, 0.0), 1.0)
+        return self.r + (self.r2 - self.r) * f
+
+
+@dataclass
+class Scene:
+    objects: List[VObject]
+    points: np.ndarray       # (N, 3) 홈 사진 점구름(솎음)
+    owner: np.ndarray        # (N,) 점이 속한 물건 번호, −1 = 물건 아님(통·작업대 등)
+    colors: np.ndarray       # (N, 3) uint8 RGB
+    table_z: float
+
+
+@dataclass
+class Judgement:
+    ok: bool
+    reason: str
+    target: Optional[int]
+    point: np.ndarray = field(default_factory=lambda: np.zeros(3))   # 손가락 가운데(판정 표시 자리)
+
+
+# ---------------- 장면 ----------------
+
+def _object_from(det, P, valid, K, T_cam, table) -> Optional[VObject]:
+    m = det.mask & valid
+    if np.count_nonzero(m) < MIN_DEPTH_PX:
+        return None
+    seed = gp.footprint_xy(m, K, T_cam, 0.0).mean(axis=0)
+    tz = gp.table_z_at(table, *seed)
+    cup = det.cls == "paper_cup"
+    r = gp.SHAPES[det.cls].radius if det.cls in gp.SHAPES else 30.0
+    foot = gp.footprint_xy(m, K, T_cam, tz + r)
+    ctr = foot.mean(axis=0)
+    w, v = np.linalg.eigh(np.cov((foot - ctr).T))
+    axis = v[:, int(np.argmax(w))]
+    s = (foot - ctr) @ axis
+    lo, hi = np.percentile(s, [2, 98])                 # 튀는 화소에 강하게, 고른 분포면 범위의 96%
+    length = float(hi - lo) / 0.96
+    mid = ctr + axis * (lo + hi) / 2.0
+    r1, r2 = (CUP_R if cup else (r, r))
+    if cup:                                            # 좁은 쪽을 x−로: 양 끝 20% 구간의 폭 비교
+        t = np.abs((foot - ctr) @ np.array([-axis[1], axis[0]]))
+        q = (s - lo) / max(length, 1e-6)
+        if np.any(q < 0.2) and np.any(q > 0.8) and np.median(t[q < 0.2]) > np.median(t[q > 0.8]):
+            axis = -axis
+    T = np.eye(4)
+    T[:3, 0] = [axis[0], axis[1], 0.0]
+    T[:3, 2] = [0.0, 0.0, 1.0]
+    T[:3, 1] = np.cross(T[:3, 2], T[:3, 0])
+    T[:3, 3] = [mid[0], mid[1], tz + (r1 + r2) / 2.0]
+    return VObject(det.cls, T, length, r1, r2)
+
+
+def build_scene(dets, P, valid, img, K, T_cam, table, keep: Sequence[VObject] = (), skip_xy=(),
+                step: int = 6) -> Scene:
+    """홈 사진 한 장 → 장면. keep(잡힌·통 안 물건)은 그대로, skip_xy 근처 검출은 만들지 않는다."""
+    objects = list(keep)
+    owner_img = np.full(valid.shape, -1, int)
+    for d in dets:
+        o = _object_from(d, P, valid, K, T_cam, table)
+        if o is None or any(math.dist(o.T[:2, 3], xy) <= SKIP_R for xy in skip_xy):
+            continue
+        owner_img[d.mask] = len(objects)
+        objects.append(o)
+    sel = np.zeros(valid.shape, bool)
+    sel[::step, ::step] = True
+    sel &= valid
+    seed = np.array([0.0, 0.0])
+    if np.any(valid):
+        seed = np.nanmean(P[valid][:, :2], axis=0)
+    return Scene(objects, P[sel].astype(float), owner_img[sel], img[sel][:, ::-1].astype(np.uint8),
+                 gp.table_z_at(table, *seed))
+
+
+# ---------------- 판정 ----------------
+
+def _boxes(open_w: float, spec: gp.GripperSpec, c):
+    """플랜지 좌표의 상자들 (가운데, 반폭) — 손가락 두 개와 몸통."""
+    ox, oy = c.tip_offset
+    zf = c.tool_len - spec.finger_len / 2.0
+    hx = spec.finger_thick / 2.0
+    fingers = [(np.array([ox + sgn * (open_w / 2.0 + hx), oy, zf]),
+                np.array([hx, spec.finger_width / 2.0, spec.finger_len / 2.0])) for sgn in (-1, 1)]
+    body_h = (c.tool_len - spec.finger_len) / 2.0
+    body = (np.array([ox, oy, body_h]), np.array([open_w / 2.0 + spec.finger_thick, spec.body_width / 2.0, body_h]))
+    return fingers, body
+
+
+def _inside(pts_f: np.ndarray, ctr: np.ndarray, half: np.ndarray) -> np.ndarray:
+    return np.all(np.abs(pts_f - ctr) <= half, axis=1)
+
+
+def judge_grasp(T_flange: np.ndarray, open_w: float, scene: Scene, spec: gp.GripperSpec, c) -> Judgement:
+    """닫기 순간의 실제 플랜지 자세로 잡기 판정(설계: 대상 → 벌림 → 잡는 위치 → 충돌)."""
+    R, t = T_flange[:3, :3], T_flange[:3, 3]
+    tip = T_flange @ np.array([c.tip_offset[0], c.tip_offset[1], c.tool_len, 1.0])
+    tip = tip[:3]
+    close_dir = R[:, 0]
+    # 1. 대상
+    best, best_d = None, FIND_R
+    for i, o in enumerate(scene.objects):
+        if o.state != "table":
+            continue
+        ax = o.T[:3, 0]
+        rel = tip[:2] - o.T[:2, 3]
+        s = float(rel @ ax[:2])
+        half = o.length / 2.0
+        s_c = min(max(s, -half), half)
+        d = float(np.linalg.norm(rel - ax[:2] * s_c))
+        if d <= best_d:
+            best, best_d = i, d
+    if best is None:
+        return Judgement(False, "손가락 사이에 물건 없음", None, tip)
+    o = scene.objects[best]
+    ax = o.T[:3, 0]
+    perp = np.array([-ax[1], ax[0], 0.0])
+    rel = tip - o.T[:3, 3]
+    s = float(rel[:2] @ ax[:2])
+    # 2. 벌림: 닫는 방향으로 잰 폭
+    ch = close_dir.copy()
+    ch[2] = 0.0
+    n = np.linalg.norm(ch)
+    cos_t = abs(float(ch @ perp) / n) if n > 1e-9 else 1.0
+    width = 2.0 * o.radius_at(s) / max(cos_t, 0.2)
+    if width > open_w - 2.0 * WIDTH_MARGIN:
+        return Judgement(False, f"벌림 부족(폭 {width:.0f} / 벌림 {open_w:.0f})", best, tip)
+    # 3. 잡는 위치
+    d = float(rel[:2] @ (ch[:2] / n)) if n > 1e-9 else 0.0
+    if abs(d) > (open_w - width) / 2.0:
+        return Judgement(False, f"손가락이 물건에 걸림({abs(d):.0f}mm 어긋남)", best, tip)
+    if abs(s) > o.length / 2.0 - spec.finger_width / 2.0:
+        return Judgement(False, "물건 끝을 잡음", best, tip)
+    need = tip[2] - (o.T[2, 3] - HEIGHT_MARGIN)
+    if need > 0:
+        return Judgement(False, f"잡는 높이 부족({need:.0f}mm)", best, tip)
+    # 4. 충돌
+    if tip[2] < scene.table_z + FLOOR_GAP:
+        return Judgement(False, "손가락이 작업대에 닿음", best, tip)
+    if len(scene.points):
+        mask = scene.owner != best
+        pts = scene.points[mask]
+        own = scene.owner[mask]
+        pf = (pts - t) @ R                              # 플랜지 좌표
+        fingers, body = _boxes(open_w, spec, c)
+        for ctr, half in fingers + [body]:
+            hit = _inside(pf, ctr, half)
+            if np.count_nonzero(hit) > HIT_POINTS:
+                ids, counts = np.unique(own[hit], return_counts=True)
+                k = int(ids[int(np.argmax(counts))])
+                name = NAMES.get(scene.objects[k].cls, scene.objects[k].cls) if k >= 0 else "통 벽"
+                return Judgement(False, f"손가락이 {name}에 닿음", best, tip)
+    return Judgement(True, "성공", best, tip)
+
+
+# ---------------- 놓기 ----------------
+
+def release(obj: VObject, bins: Dict[str, object], c, table_z: float) -> VObject:
+    """잡고 있던 물건(T = 놓는 순간 자세)을 바로 아래로: 담는 통 안쪽이면 통 바닥, 아니면 작업대."""
+    x, y = obj.T[0, 3], obj.T[1, 3]
+    T = obj.T.copy()
+    ax = T[:3, 0].copy()
+    ax[2] = 0.0
+    ax = ax / (np.linalg.norm(ax) or 1.0)
+    T[:3, 0], T[:3, 2] = ax, [0.0, 0.0, 1.0]
+    T[:3, 1] = np.cross(T[:3, 2], T[:3, 0])
+    r = (obj.r + obj.r2) / 2.0
+    for name, b in bins.items():
+        if abs(x - b.point[0]) <= c.bin_half and abs(y - b.point[1]) <= c.bin_half:
+            T[2, 3] = c.bin_floor + r
+            return VObject(obj.cls, T, obj.length, obj.r, obj.r2, state=f"bin:{name}")
+    T[2, 3] = table_z + r
+    return VObject(obj.cls, T, obj.length, obj.r, obj.r2, state="table")
