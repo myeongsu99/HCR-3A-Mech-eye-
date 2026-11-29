@@ -109,6 +109,90 @@ function View3D(host) {
   const markGroup = new THREE.Group();
   scene.add(markGroup);
 
+  // ---------- 가상 그리퍼 운전(snap.vg): 그리퍼·가상 물건·판정 표시·점구름 ----------
+  const GRIP = { finger: [6, 15, 45], body: [50, 85], len: 130 };   // grasp_plan.GripperSpec, 도구 길이
+  const gripHolder = new THREE.Group();
+  gripHolder.matrixAutoUpdate = false;
+  gripHolder.visible = false;
+  scene.add(gripHolder);
+  const gripMat = mat(0x5c6670, { metalness: 0.3, roughness: 0.5 });
+  const gripBody = new THREE.Mesh(new THREE.BoxGeometry(1, GRIP.body[0], GRIP.body[1]), gripMat);
+  gripBody.position.z = GRIP.body[1] / 2;
+  const fingers = [-1, 1].map(() => {
+    const f = new THREE.Mesh(new THREE.BoxGeometry(GRIP.finger[0], GRIP.finger[1], GRIP.finger[2]), mat(0x343a40));
+    f.position.z = GRIP.len - GRIP.finger[2] / 2;
+    return f;
+  });
+  const gripInner = new THREE.Group();             // 손가락 끝 오프셋(tip)만큼 옮김
+  gripInner.add(gripBody, ...fingers);
+  gripHolder.add(gripInner);
+  let gripWidth = 100, gripTarget = 100;
+  function layoutGripper() {
+    gripBody.scale.x = gripWidth + 2 * GRIP.finger[0];
+    fingers.forEach((f, i) => { f.position.x = (i ? 1 : -1) * (gripWidth / 2 + GRIP.finger[0] / 2); });
+  }
+  layoutGripper();
+  const objGroup = new THREE.Group();
+  scene.add(objGroup);
+  let objKey = "";
+  const objMeshes = [];
+  const markBall = new THREE.Mesh(new THREE.SphereGeometry(10, 16, 12), mat(0x2f9e44));
+  markBall.visible = false;
+  scene.add(markBall);
+  let markN = 0, markUntil = 0;
+  const cloud = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ size: 5, vertexColors: true }));
+  scene.add(cloud);
+  let cloudN = 0, cloudWanted = true;
+
+  function drawVirtual(vg) {
+    gripHolder.visible = !!vg;
+    objGroup.visible = !!vg;
+    if (!vg) { markBall.visible = false; return; }
+    gripHolder.matrix.set(...vg.flange_T);
+    gripHolder.matrixWorldNeedsUpdate = true;
+    gripInner.position.set(vg.tip[0], vg.tip[1], 0);
+    gripTarget = vg.width;
+    const key = JSON.stringify(vg.objects.map((o) => [o.cls, o.length, o.r, o.r2]));
+    if (key !== objKey) {                          // 물건 모양이 바뀔 때만 다시 만든다(자세는 매번)
+      objKey = key;
+      objGroup.clear();
+      objMeshes.length = 0;
+      for (const o of vg.objects) {
+        const geo = new THREE.CylinderGeometry(o.r2, o.r, o.length, 28);   // y축 → 긴 축 x로(넓은 쪽 x+)
+        geo.rotateZ(-Math.PI / 2);
+        const m = new THREE.Mesh(geo, mat(BIN_COLOR[o.cls] || 0x888888, { roughness: 0.45 }));
+        m.matrixAutoUpdate = false;
+        objGroup.add(m);
+        objMeshes.push(m);
+      }
+    }
+    vg.objects.forEach((o, i) => { objMeshes[i].matrix.set(...o.T); objMeshes[i].matrixWorldNeedsUpdate = true; });
+    if (vg.mark && vg.mark.n !== markN) {
+      markN = vg.mark.n;
+      markUntil = performance.now() + 3000;
+      markBall.material.color.setHex(vg.mark.ok ? 0x2f9e44 : 0xd32f2f);
+      markBall.position.set(...vg.mark.p);
+    }
+    markBall.visible = performance.now() < markUntil;
+  }
+
+  async function loadCloud(n) {                    // 홈 사진마다 번호가 바뀜 → /cloud.bin 한 번 받기
+    if (!n || n === cloudN) return;
+    cloudN = n;
+    try {
+      const buf = await (await fetch("/cloud.bin")).arrayBuffer();
+      const N = new DataView(buf).getUint32(0, true);
+      const xyz = new Float32Array(buf, 4, N * 3);
+      const rgb = new Uint8Array(buf, 4 + N * 12, N * 3);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(xyz, 3));
+      g.setAttribute("color", new THREE.BufferAttribute(rgb, 3, true));
+      cloud.geometry.dispose();
+      cloud.geometry = g;
+    } catch (e) { cloudN = 0; }
+  }
+  function showCloud(on) { cloudWanted = on; cloud.visible = on; }
+
   function resize() {
     const w = host.clientWidth, h = host.clientHeight;
     renderer.setSize(w, h, false);
@@ -117,7 +201,14 @@ function View3D(host) {
   }
   window.addEventListener("resize", resize);
   resize();
-  (function loop() { renderer.render(scene, camera); requestAnimationFrame(loop); })();
+  (function loop() {
+    if (Math.abs(gripWidth - gripTarget) > 0.1) {    // 손가락 벌림은 0.3초쯤에 걸쳐 바뀜
+      gripWidth += (gripTarget - gripWidth) * 0.2;
+      layoutGripper();
+    }
+    renderer.render(scene, camera);
+    requestAnimationFrame(loop);
+  })();
 
   function drawRobot(frames) {
     if (!frames || frames.length !== 7) return;
@@ -176,6 +267,9 @@ function View3D(host) {
     if (s.target) { targetMark.visible = true; targetMark.position.set(...s.target.center); } else targetMark.visible = false;
     drawBoard(s.board || null);
     drawMarks(s.marks || null);
+    drawVirtual(s.vg || null);
+    cloud.visible = !!s.vg && cloudWanted;
+    if (s.vg) loadCloud(s.cloud);
   }
-  return { update, drawWorkspace, drawBins, drawBoard, drawMarks };
+  return { update, drawWorkspace, drawBins, drawBoard, drawMarks, showCloud };
 }

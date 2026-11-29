@@ -46,6 +46,11 @@
   .source.virtual { background:#3b5bdb; color:#fff; }
   body.virtual header { border-bottom:4px solid #3b5bdb; }
   body.real header { border-bottom:4px solid var(--stop); }
+  #vbanner { display:none; padding:6px 16px; background:#e7f0ff; color:#1c3d8f; font-weight:600; border-bottom:1px solid var(--line); }
+  #vmark { position:absolute; left:10px; top:8px; font-weight:700; padding:3px 10px; border-radius:4px; display:none; }
+  #vmark.ok { display:block; background:#d3f9d8; color:#1a7f37; } #vmark.ng { display:block; background:#ffe3e3; color:#c62828; }
+  #b-cloud { position:absolute; right:10px; top:8px; display:none; font-size:12px; }
+  .vrow { display:none; }
 </style>
 </head>
 <body>
@@ -55,9 +60,10 @@
   <span id="conn" class="badges"><span>서버 연결 중…</span></span>
   <span class="notice">이 화면은 안전 장치가 아닙니다. 비상 시 펜던트 비상정지를 누르세요.</span>
 </header>
+<div id="vbanner">실물 로봇에는 그리퍼가 없습니다 — 잡기는 3D에서 확인 (가상 잡기 판정은 기하 계산이며 실제 그리퍼 성공률이 아님)</div>
 <main>
   <section>
-    <div id="scene" class="card"><div id="legend">진한 로봇·카메라 = 실제 · 파란 선 = 남은 경로 · 빨간 점 = 닿지 않는 자세</div></div>
+    <div id="scene" class="card"><div id="legend">진한 로봇·카메라 = 실제 · 파란 선 = 남은 경로 · 빨간 점 = 닿지 않는 자세</div><div id="vmark"></div><button id="b-cloud">점구름 끄기</button></div>
     <div class="bottom">
       <div class="card shot"><h3>홈 사진 (검출·잡을 자리)</h3><img id="img-home" alt="홈 사진"><div class="empty">아직 없음 — 시작하면 홈에서 찍은 사진이 보입니다</div></div>
       <div class="card shot"><h3>확인 사진</h3><img id="img-check" alt="확인 사진"><div class="empty">아직 없음 — 물건을 놓은 뒤 담는 통 안을 찍으면 보입니다</div></div>
@@ -74,6 +80,7 @@
       <tr><td>관절</td><td id="joint">-</td></tr>
       <tr><td>홈까지</td><td id="home">-</td></tr>
       <tr><td>지금 물건</td><td id="target">-</td></tr>
+      <tr class="vrow"><td>가상 잡기</td><td id="vg-count">-</td></tr>
     </table>
     <div class="buttons">
       <button id="b-start" data-cmd="start">시작</button>

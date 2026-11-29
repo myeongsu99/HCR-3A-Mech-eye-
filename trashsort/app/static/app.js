@@ -14,7 +14,7 @@ const view = View3D(document.getElementById("scene"));
 // ---------- 상태 ----------
 const $ = (id) => document.getElementById(id);
 const fmt = (a, d = 1) => (a ? a.map((v) => v.toFixed(d)).join(", ") : "-");
-let state = "연결 안 됨", imgSeen = {};
+let state = "연결 안 됨", imgSeen = {}, realVirtual = false, flangeConfirmed = false, markN = 0, markTimer = null, cloudOn = true;
 function render(s) {
   state = s.state;
   const real = s.source === "실물";
@@ -25,8 +25,24 @@ function render(s) {
   $("state").textContent = s.state;
   $("state").className = "s-" + s.state.split(" ")[0];
   $("reason").textContent = s.reason || "";
+  const vg = s.vg || null;
+  realVirtual = real && s.mode === "가상 그리퍼";
+  const mode = s.mode === "가상 그리퍼" ? `${real ? "실물" : "가상"} + 가상 그리퍼` : s.mode;
   const b = [s.connected ? "로봇 연결됨" : "로봇 연결 안 됨", s.servo ? "서보 켜짐" : "서보 꺼짐",
-             s.speed != null ? `속도 ${Math.round(s.speed * 100)}%` : "속도 -", s.mode];
+             s.speed != null ? `속도 ${Math.round(s.speed * 100)}%` : "속도 -", mode];
+  $("vbanner").style.display = s.mode === "가상 그리퍼" ? "block" : "none";
+  document.querySelectorAll(".vrow").forEach((r) => { r.style.display = vg ? "table-row" : "none"; });
+  $("b-cloud").style.display = vg ? "block" : "none";
+  if (vg) {
+    $("vg-count").textContent = `성공 ${vg.ok} / 시도 ${vg.tries}`;
+    if (vg.mark && vg.mark.n !== markN) {        // 닫을 때마다 판정 결과를 3초 보여 줌
+      markN = vg.mark.n;
+      $("vmark").textContent = vg.mark.ok ? "가상 잡기 성공" : "가상 잡기 실패: " + vg.mark.reason;
+      $("vmark").className = vg.mark.ok ? "ok" : "ng";
+      clearTimeout(markTimer);
+      markTimer = setTimeout(() => { $("vmark").className = ""; }, 3000);
+    }
+  }
   if (s.warnings && s.warnings.length) b.push("경고: " + s.warnings[0]);
   $("badges").innerHTML = b.map((t) => `<span>${t}</span>`).join("");
   $("pos").textContent = s.position ? `(${fmt(s.position)})` : "-";
@@ -57,6 +73,10 @@ es.onerror = () => {
 };
 
 async function send(cmd) {
+  if (cmd === "start" && realVirtual && !flangeConfirmed) {   // 실물 + 가상 그리퍼: 처음 시작 전에 한 번
+    if (!confirm("로봇 플랜지에 아무것도 달려 있지 않습니까(카메라만)? 잡는 높이까지 내려갑니다.")) return;
+    flangeConfirmed = true;
+  }
   try {
     const r = await fetch("/cmd", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd }) });
     const j = await r.json();
@@ -66,6 +86,11 @@ async function send(cmd) {
   }
 }
 document.querySelectorAll("button[data-cmd]").forEach((btn) => btn.addEventListener("click", () => send(btn.dataset.cmd)));
+$("b-cloud").addEventListener("click", () => {
+  cloudOn = !cloudOn;
+  view.showCloud(cloudOn);
+  $("b-cloud").textContent = cloudOn ? "점구름 끄기" : "점구름 켜기";
+});
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { e.preventDefault(); send("estop"); }
   else if (e.code === "Space" && (state === "실행" || state === "대기")) { e.preventDefault(); send("pause"); }
