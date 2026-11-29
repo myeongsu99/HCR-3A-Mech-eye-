@@ -15,7 +15,9 @@ from . import grasp_plan as gp
 FIND_R = 30.0           # 손가락 가운데에서 이 수평 거리 안의 물건만 대상
 WIDTH_MARGIN = 2.0      # 벌릴 때 물건 양쪽에 있어야 할 틈
 HEIGHT_MARGIN = 2.0     # 손가락 끝이 물건 가운데(가장 넓은 선)보다 이만큼 아래. 수직 잡기는 5mm 아래로 가므로(TIP_BELOW) 3mm 여유
-HIT_POINTS = 15         # 손가락·몸통 안에 이보다 많은 점이 있으면 닿음
+HIT_POINTS = 5          # 손가락·몸통 안에 이보다 많은 점이 있으면 닿음(얇은 벽 윗면도 잡히게, 점은 3화소마다)
+TILT_MIN = 5.0          # 손가락 방향이 수직에서 이보다 기울면 기울여 잡기
+TILT_HEIGHT_TOL = 6.0   # 기울여 잡기: 손가락 끝(닫는 선)이 물건 가운데 높이에서 이만큼 안
 FLOOR_GAP = 3.0         # 손가락 끝이 작업대 + 이만큼보다 아래면 닿음
 CUP_R = (25.0, 36.5)    # 종이컵 좁은 쪽·넓은 쪽 반지름(아랫지름 50, 윗지름 73)
 MIN_DEPTH_PX = 50       # 뎁스 있는 마스크 화소가 이보다 적으면 가상 물건을 만들지 않음
@@ -88,7 +90,7 @@ def _object_from(det, P, valid, K, T_cam, table) -> Optional[VObject]:
 
 
 def build_scene(dets, P, valid, img, K, T_cam, table, keep: Sequence[VObject] = (), skip_xy=(),
-                step: int = 6) -> Scene:
+                step: int = 3) -> Scene:
     """홈 사진 한 장 → 장면. keep(잡힌·통 안 물건)은 그대로, skip_xy 근처 검출은 만들지 않는다."""
     objects = list(keep)
     owner_img = np.full(valid.shape, -1, int)
@@ -170,7 +172,11 @@ def judge_grasp(T_flange: np.ndarray, open_w: float, scene: Scene, spec: gp.Grip
         return Judgement(False, f"손가락이 물건에 걸림({abs(d):.0f}mm 어긋남)", best, tip)
     if abs(s) > o.length / 2.0 - spec.finger_width / 2.0:
         return Judgement(False, "물건 끝을 잡음", best, tip)
-    need = tip[2] - (o.T[2, 3] - HEIGHT_MARGIN)
+    tilt = math.degrees(math.acos(max(-1.0, min(1.0, -float(R[2, 2])))))
+    if tilt > TILT_MIN:                                 # 기울여 잡기: 끝은 잡는 선(가운데)에서 멈추고 닫는 선이 가운데를 지남
+        need = tip[2] - (o.T[2, 3] + TILT_HEIGHT_TOL)
+    else:                                               # 수직: 가장 넓은 선 아래까지 감쌈
+        need = tip[2] - (o.T[2, 3] - HEIGHT_MARGIN)
     if need > 0:
         return Judgement(False, f"잡는 높이 부족({need:.0f}mm)", best, tip)
     # 4. 충돌
@@ -225,20 +231,30 @@ class VirtualGripper:
         self.io = getattr(inner, "io", None)
         self.scene: Optional[Scene] = None
         self.width = spec.max_open
-        self.held: Optional[int] = None
-        self.rel: Optional[np.ndarray] = None
+        self._hold: Optional[tuple] = None         # (물건 번호, 플랜지 기준 자세) — 화면 스레드가 같이 읽으므로 한 번에 바꾼다
         self.last: Optional[Judgement] = None
         self.placed: Optional[tuple] = None        # 마지막 놓기에서 내려놓은 물건 (cls, state), 없으면 None
         self.tries = 0
         self.ok = 0
 
+    @property
+    def held(self) -> Optional[int]:
+        h = self._hold
+        return h[0] if h else None
+
+    @property
+    def rel(self) -> Optional[np.ndarray]:
+        h = self._hold
+        return h[1] if h else None
+
     # 장면
     def set_scene(self, scene: Scene) -> None:
-        if self.held is not None and self.scene is not None:      # 들고 있는 물건은 새 장면에서도 같은 것
-            held = self.scene.objects[self.held]
+        h = self._hold
+        if h is not None and self.scene is not None:              # 들고 있는 물건은 새 장면에서도 같은 것
+            held = self.scene.objects[h[0]]
             if held not in scene.objects:
                 scene.objects.insert(0, held)
-            self.held = scene.objects.index(held)
+            self._hold = (scene.objects.index(held), h[1])
         self.scene = scene
 
     def kept(self) -> List[VObject]:
@@ -254,13 +270,14 @@ class VirtualGripper:
     def open(self, width_mm: float) -> None:
         self.inner.open(width_mm)
         self.placed = None
-        if self.held is not None and self.scene is not None:
-            o = self.scene.objects[self.held]
-            moved = VObject(o.cls, self._flange_T() @ self.rel, o.length, o.r, o.r2, "held")
+        h = self._hold
+        if h is not None and self.scene is not None:
+            o = self.scene.objects[h[0]]
+            moved = VObject(o.cls, self._flange_T() @ h[1], o.length, o.r, o.r2, "held")
             out = release(moved, self.bins, self.c, self.scene.table_z)
-            self.scene.objects[self.held] = out
+            self.scene.objects[h[0]] = out
             self.placed = (out.cls, out.state)
-            self.held, self.rel = None, None
+            self._hold = None
         self.width = float(width_mm)
 
     def close(self, force: str) -> bool:
@@ -273,10 +290,10 @@ class VirtualGripper:
         self.last = j
         if j.ok:
             self.ok += 1
-            if self.held is None:
+            if self._hold is None:
                 o = self.scene.objects[j.target]
                 o.state = "held"
-                self.held, self.rel = j.target, np.linalg.inv(T) @ o.T
+                self._hold = (j.target, np.linalg.inv(T) @ o.T)
         return result
 
     def state(self):
@@ -289,9 +306,10 @@ class VirtualGripper:
     # 화면
     def snapshot(self) -> dict:
         T = self._flange_T()
+        h = self._hold                                   # 한 번만 읽음(사이클 스레드가 바꿔도 같은 값으로)
         objs = []
-        for i, o in enumerate(self.scene.objects if self.scene else []):
-            To = T @ self.rel if i == self.held else o.T
+        for i, o in enumerate(list(self.scene.objects) if self.scene else []):
+            To = T @ h[1] if h is not None and i == h[0] else o.T
             objs.append({"cls": o.cls, "T": np.asarray(To, float).flatten().tolist(), "length": o.length,
                          "r": o.r, "r2": o.r2, "state": o.state})
         mark = None

@@ -83,6 +83,21 @@ class JudgeTests(unittest.TestCase):
         pts = [[300 + dx, -80 + 20.0, 27.5 + 70] for dx in np.linspace(-10, 10, 20)]
         self.assertEqual(judge_at(300, -80, scene=scene_can(pts, [-1] * 20)).reason, "그리퍼 몸통이 통 벽에 닿음")
 
+    def test_tilted_grasp_at_centre_line_succeeds(self):
+        # 기울여 잡기: 손가락이 물건 긴 축 둘레로 30° 기울어 가운데 선에서 닫힘(잡기 계획: 끝은 잡는 선에서 멈춤)
+        T = cell.tool_T([300, -80, 32.5], 90.0, 90.0, 30.0, C)
+        j = vg.judge_grasp(T, 75.0, scene_can(), SPEC, C)
+        self.assertTrue(j.ok, j.reason)
+
+    def test_tilted_grasp_too_high_fails(self):
+        T = cell.tool_T([300, -80, 32.5 + 15], 90.0, 90.0, 30.0, C)
+        self.assertTrue(vg.judge_grasp(T, 75.0, scene_can(), SPEC, C).reason.startswith("잡는 높이 부족"))
+
+    def test_thin_wall_top_counts(self):
+        # 벽 두께 2.4mm 윗면이 손가락 상자에 걸치면 점이 몇 개뿐(점구름을 솎은 뒤) — 그래도 닿음
+        pts = [[300 + dx, -39.5, 47.5] for dx in np.linspace(-6, 6, 8)]
+        self.assertEqual(judge_at(300, -80, scene=scene_can(pts, [-1] * 8)).reason, "손가락이 통 벽에 닿음")
+
     def test_own_points_do_not_count(self):
         self.assertTrue(judge_at(300, -80, scene=self._points_in_finger(0)).ok)
 
@@ -257,6 +272,31 @@ class VirtualGripperTests(unittest.TestCase):
         self.assertIsNone(g.held)
         self.assertEqual(g.scene.objects[0].state, "table")
         self.assertEqual((g.tries, g.ok), (1, 0))
+
+    def test_snapshot_consistent_after_every_state_write(self):
+        """화면 스트림은 다른 스레드에서 snapshot을 부른다: 잡기·놓기 중 어느 속성 쓰기 직후에 불려도 예외가 없어야 한다
+        (예외로 스트림이 끊기면 감시가 로봇을 멈춤). 속성을 쓸 때마다 snapshot을 불러 그 순간을 그대로 만든다."""
+        from trashsort.drivers.gripper import FakeGripper
+        errors = []
+
+        class Probe(vg.VirtualGripper):
+            def __setattr__(self, name, value):
+                object.__setattr__(self, name, value)
+                if getattr(self, "_ready", False):
+                    try:
+                        self.snapshot()
+                    except Exception as exc:          # noqa: BLE001
+                        errors.append(f"{name}: {exc!r}")
+
+        self.robot = StubRobot(T_at(300, -80, 27.5))
+        g = Probe(FakeGripper(0.0), self.robot, SPEC, C, self.BINS)
+        g.set_scene(scene_can())
+        g._ready = True
+        g.open(75.0)
+        g.close("strong")
+        self.robot.T = T_at(240, -360, 140.0)
+        g.open(100.0)
+        self.assertEqual(errors, [])
 
     def test_snapshot_shape(self):
         g = self.make()
