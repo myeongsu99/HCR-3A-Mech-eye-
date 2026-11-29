@@ -92,15 +92,19 @@ def build_scene(dets, P, valid, img, K, T_cam, table, keep: Sequence[VObject] = 
     """홈 사진 한 장 → 장면. keep(잡힌·통 안 물건)은 그대로, skip_xy 근처 검출은 만들지 않는다."""
     objects = list(keep)
     owner_img = np.full(valid.shape, -1, int)
+    gone = np.zeros(valid.shape, bool)                 # 치운 물건(가상 모드: 사진은 그대로)의 화소는 점구름에서 뺀다
     for d in dets:
         o = _object_from(d, P, valid, K, T_cam, table)
-        if o is None or any(math.dist(o.T[:2, 3], xy) <= SKIP_R for xy in skip_xy):
+        if o is not None and any(math.dist(o.T[:2, 3], xy) <= SKIP_R for xy in skip_xy):
+            gone |= d.mask
+            continue
+        if o is None:
             continue
         owner_img[d.mask] = len(objects)
         objects.append(o)
     sel = np.zeros(valid.shape, bool)
     sel[::step, ::step] = True
-    sel &= valid
+    sel &= valid & ~gone
     seed = np.array([0.0, 0.0])
     if np.any(valid):
         seed = np.nanmean(P[valid][:, :2], axis=0)
@@ -178,13 +182,13 @@ def judge_grasp(T_flange: np.ndarray, open_w: float, scene: Scene, spec: gp.Grip
         own = scene.owner[mask]
         pf = (pts - t) @ R                              # 플랜지 좌표
         fingers, body = _boxes(open_w, spec, c)
-        for ctr, half in fingers + [body]:
+        for part, (ctr, half) in [("손가락이", f) for f in fingers] + [("그리퍼 몸통이", body)]:
             hit = _inside(pf, ctr, half)
             if np.count_nonzero(hit) > HIT_POINTS:
                 ids, counts = np.unique(own[hit], return_counts=True)
                 k = int(ids[int(np.argmax(counts))])
                 name = NAMES.get(scene.objects[k].cls, scene.objects[k].cls) if k >= 0 else "통 벽"
-                return Judgement(False, f"손가락이 {name}에 닿음", best, tip)
+                return Judgement(False, f"{part} {name}에 닿음", best, tip)
     return Judgement(True, "성공", best, tip)
 
 

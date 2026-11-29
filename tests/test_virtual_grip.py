@@ -78,6 +78,11 @@ class JudgeTests(unittest.TestCase):
     def test_finger_hits_bin_wall(self):
         self.assertEqual(judge_at(300, -80, scene=self._points_in_finger(-1)).reason, "손가락이 통 벽에 닿음")
 
+    def test_body_hits_bin_wall(self):
+        # 몸통 상자: 손가락 끝 위 45–130mm, 닫는 방향 폭 ±(75/2+6), 긴 축 방향 ±25 — 손가락 사이 위쪽에 점 20개
+        pts = [[300 + dx, -80 + 20.0, 27.5 + 70] for dx in np.linspace(-10, 10, 20)]
+        self.assertEqual(judge_at(300, -80, scene=scene_can(pts, [-1] * 20)).reason, "그리퍼 몸통이 통 벽에 닿음")
+
     def test_own_points_do_not_count(self):
         self.assertTrue(judge_at(300, -80, scene=self._points_in_finger(0)).ok)
 
@@ -133,6 +138,7 @@ class SceneTests(unittest.TestCase):
     def test_skip_xy_drops_removed_object(self):
         sc = vg.build_scene(*synthetic_view(), skip_xy=[[300.0, -80.0]])
         self.assertEqual(sc.objects, [])
+        self.assertFalse(np.any(sc.points[:, 2] > 5.0))     # 치운 물건의 점도 점구름에서 뺀다(가상 모드: 사진은 그대로)
 
     def test_keep_objects_stay(self):
         kept = vg.VObject("can", obj_T(0, 0, 0), 120.0, 32.5, 32.5, state="bin:can")
