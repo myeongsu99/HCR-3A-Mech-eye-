@@ -1,0 +1,16 @@
+{
+  "name": "trashsort-manual",
+  "version": "1.0.0",
+  "description": "trashsort 설치·운영 매뉴얼 PPT 생성",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "pptxgenjs": "^3.12.0"
+  }
+}

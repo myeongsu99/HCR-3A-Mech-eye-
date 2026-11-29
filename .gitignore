@@ -13,3 +13,7 @@ spike/point/output/
 sites/*/output/
 sites/*/logs/
 .superpowers/
+tools/manual/node_modules/
+tools/manual/shots/
+tools/manual/work/
+tools/manual/render/
