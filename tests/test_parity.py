@@ -40,10 +40,18 @@ class SimParityTests(unittest.TestCase):
         for a, b in zip(new_shot.grasps, old_shot.grasps):
             np.testing.assert_allclose(a.center, b.center, atol=0.01)
         self.assertEqual(new_problems, old_problems)
-        pa = [T[:3, 3] for s in new_steps if s.kind == "move" for T in s.poses]
-        pb = [T[:3, 3] for s in old_steps if s.kind == "move" for T in s.poses]
-        self.assertEqual(len(pa), len(pb))
-        np.testing.assert_allclose(np.array(pa), np.array(pb), atol=0.01)
+        from trashsort.core import grasp_plan as gp
+        self.assertEqual([s.label for s in new_steps], [s.label for s in old_steps])
+        for sa, sb in zip(new_steps, old_steps):
+            if sa.kind != "move":
+                continue
+            if sa.label in ("하강", "상승"):   # 수직 잡기: 하강 끝은 잡기 계획대로 TIP_BELOW 아래(시제품은 잡는 높이), 중간 점 수 다름
+                shift = [0, 0, gp.TIP_BELOW] if sa.label == "하강" and new_shot.grasps[0].tilt == 0.0 else [0, 0, 0]
+                np.testing.assert_allclose(sa.poses[-1][:3, 3], sb.poses[-1][:3, 3] - shift, atol=0.01)
+                continue
+            self.assertEqual(len(sa.poses), len(sb.poses), sa.label)
+            np.testing.assert_allclose(np.array([T[:3, 3] for T in sa.poses]), np.array([T[:3, 3] for T in sb.poses]),
+                                       atol=0.01)
 
 
 if __name__ == "__main__":
