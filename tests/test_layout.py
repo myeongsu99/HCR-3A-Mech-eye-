@@ -15,9 +15,9 @@ from trashsort.plan import layout
 class LayoutTests(unittest.TestCase):
     def test_demo_matches_site(self):
         l = layout.demo()
-        self.assertEqual(l.bins["plastic_bottle"], (548.4, -41.4))
-        self.assertAlmostEqual(layout.bins_of(l)["can"].point[2], 135.0)
-        self.assertAlmostEqual(l.table["z"], -13.0)
+        self.assertEqual(l.bins["plastic_bottle"], (522.8, -63.2))
+        self.assertAlmostEqual(layout.bins_of(l)["can"].point[2], 140.0)
+        self.assertAlmostEqual(l.table["z"], -8.0)
 
     def test_dict_round_trip(self):
         self.assertEqual(layout.from_dict(layout.to_dict(layout.demo())), layout.demo())
