@@ -24,6 +24,30 @@ class LabelLineTests(unittest.TestCase):
         self.assertEqual(pl.label_lines([("can", [(0, 0), (1, 1)])], 10, 10), [])
 
 
+class SamHelperTests(unittest.TestCase):
+    def test_visible_part_removes_earlier_objects(self):
+        """먼저 둘린 물건(위)이 덮은 곳은 나중 물건(아래)에서 뺀다 → 한 화소는 한 물건에만."""
+        top = np.zeros((40, 40), bool)
+        top[10:20, :] = True
+        lower = np.zeros((40, 40), bool)
+        lower[:, 15:25] = True
+        vis = pl.visible_part(lower, [top])
+        self.assertFalse((vis & top).any())
+        self.assertEqual(int(vis.sum()), int(lower.sum()) - 100)
+
+    def test_mask_polygon_keeps_largest_piece(self):
+        """아래 물건이 위 물건에 갈려 두 조각이면 큰 조각만(두 물건으로 배우지 않게)."""
+        m = np.zeros((100, 100), np.uint8)
+        m[10:30, 10:90] = 1          # 큰 조각 1600
+        m[60:70, 10:30] = 1          # 작은 조각 200
+        p = pl.mask_polygon(m.astype(bool))
+        self.assertIsNotNone(p)
+        self.assertTrue((p[:, 1] < 40).all())
+
+    def test_mask_polygon_none_for_empty(self):
+        self.assertIsNone(pl.mask_polygon(np.zeros((10, 10), bool)))
+
+
 class FolderTests(unittest.TestCase):
     def test_add_then_move_keeps_depth(self):
         with tempfile.TemporaryDirectory() as tmp:

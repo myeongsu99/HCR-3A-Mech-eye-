@@ -1,12 +1,14 @@
-"""겹친·섞인 장면 손 라벨: 물건마다 보이는 부분의 테두리를 클릭해 YOLO 분할 라벨로 저장. 로봇·카메라 안 씀.
+"""겹친·섞인 장면 손 라벨: 물건마다 SAM 2 클릭(또는 꼭짓점 클릭)으로 보이는 부분 테두리 → YOLO 분할 라벨. 로봇·카메라 안 씀.
 
-찍기: collect.py --raw (라벨 없이 data/mixed_raw/에 저장). 오늘 홈 사진 폴더도 --add <폴더>로 넣을 수 있음.
-실행: .\\.venv\\Scripts\\python.exe spike/vision/poly_label.py [--add <image.png·depth.npy 폴더> ...]
-키(창): 1 페트병 · 2 캔 · 3 종이컵 (지금 그릴 종류)
-        왼쪽 클릭 = 꼭짓점 추가 · 오른쪽 클릭 = 마지막 꼭짓점 취소
-        Space = 이 물건 테두리 닫기 · z = 마지막 물건 지우기
-        Enter = 이 장 저장하고 다음 · s = 건너뛰기 · x = 이 장 버리기 · Esc = 끝
-요령: 겹친 물건은 위에 있는 물건부터, 아래 물건은 보이는 부분만 두른다(가려진 곳은 넣지 않음).
+찍기: collect.py --raw (라벨 없이 data/mixed_raw/에 저장). 운전 홈 사진 폴더도 --add <폴더>로 넣을 수 있음.
+실행: .\\.venv\\Scripts\\python.exe spike/vision/poly_label.py [--add <image.png·depth.npy 폴더> ...] [--manual]
+키(창): 1 페트병 · 2 캔 · 3 종이컵 (지금 둘릴 종류)
+  SAM 모드(기본): 왼쪽 클릭 = 물건 위 점(+) · 오른쪽 클릭 = 빼고 싶은 곳 점(−) → 테두리 자동
+                  모자라면 + 점을 더, 넘치면 − 점을 찍는다. u = 마지막 점 취소
+  손 모드(m으로 바꿈): 왼쪽 클릭 = 꼭짓점 추가 · 오른쪽 클릭 = 마지막 꼭짓점 취소
+  Space = 이 물건 넣기 · z = 마지막 물건 지우기 · m = SAM/손 모드 바꾸기
+  Enter = 이 장 저장하고 다음 · s = 건너뛰기 · x = 이 장 버리기 · Esc = 끝
+요령: 위에 있는 물건부터 넣는다. 나중에 넣는 물건에서 먼저 넣은 물건이 덮은 곳은 자동으로 빠진다(보이는 부분만).
 저장: data/images/mixed_<이름>.png, labels/…txt, depth/…npz. 끝난 원본은 mixed_raw에서 지움.
 """
 import argparse
@@ -23,6 +25,7 @@ import dataset as ds  # noqa: E402
 
 DATA = os.path.join(HERE, "data")
 RAW = os.path.join(DATA, "mixed_raw")
+SAM_WEIGHTS = os.path.join(HERE, "weights", "sam2.1_b.pt")
 WIN = "poly-label"
 SCALE = 0.75
 VIEW_GAIN = 1.4
@@ -32,6 +35,44 @@ COLORS = {"plastic_bottle": (255, 160, 0), "can": (0, 200, 255), "paper_cup": (8
 def label_lines(objects, w, h):
     """[(종류, [(x, y) 화소 ...])] → YOLO 라벨 줄들. 꼭짓점 3개 미만은 버림."""
     return [ds.yolo_seg_line(ds.CLASSES.index(c), np.asarray(p, float), w, h) for c, p in objects if len(p) >= 3]
+
+
+def visible_part(mask, earlier):
+    """먼저 넣은(위에 있는) 물건 마스크들이 덮은 곳을 뺀다."""
+    out = mask.copy()
+    for m in earlier:
+        out &= ~m
+    return out
+
+
+def mask_polygon(mask):
+    """마스크 → 가장 큰 조각의 바깥 테두리 (N, 2) 화소. 없으면 None."""
+    polys = ds.mask_to_polygons(mask)
+    if not polys:
+        return None
+    return max(polys, key=lambda p: cv2.contourArea(p.astype(np.float32)))
+
+
+def poly_mask(poly, shape):
+    m = np.zeros(shape, np.uint8)
+    cv2.fillPoly(m, [np.round(poly).astype(np.int32)], 1)
+    return m.astype(bool)
+
+
+class Sam:
+    """SAM 2 점 프롬프트. 사진마다 set_image 한 번(약 0.1초, 첫 장만 준비 30초), 클릭마다 약 0.05초."""
+
+    def __init__(self, weights=SAM_WEIGHTS):
+        from ultralytics.models.sam import SAM2Predictor
+        self.p = SAM2Predictor(overrides=dict(conf=0.25, task="segment", mode="predict", imgsz=1024, model=weights,
+                                              save=False, verbose=False))
+
+    def set_image(self, img):
+        self.p.set_image(img)
+
+    def mask(self, pts, labels):
+        r = self.p(points=[[list(map(float, q)) for q in pts]], labels=[list(labels)])
+        return r[0].masks.data[0].cpu().numpy().astype(bool)
 
 
 def add_folders(folders, raw=RAW):
@@ -58,18 +99,29 @@ def move_to_data(name, img, lines, raw=RAW, data=DATA):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--add", nargs="*", default=[], help="image.png·depth.npy 폴더들을 먼저 mixed_raw에 넣기")
+    ap.add_argument("--manual", action="store_true", help="SAM 없이 꼭짓점 클릭만")
     args = ap.parse_args()
     if args.add:
         print("넣음:", ", ".join(add_folders(args.add)))
     todo = sorted(os.path.basename(p)[:-4] for p in glob.glob(os.path.join(RAW, "images", "*.png")))
     print(f"라벨할 장 {len(todo)}장")
-    state = {"pts": [], "cls": "can"}
+    sam = None if args.manual else Sam()
+    st = {"pts": [], "lab": [], "cls": "can", "sam": sam is not None, "dirty": False}
 
     def on_mouse(ev, x, y, *_):
+        p = (x / SCALE, y / SCALE)
         if ev == cv2.EVENT_LBUTTONDOWN:
-            state["pts"].append((x / SCALE, y / SCALE))
-        elif ev == cv2.EVENT_RBUTTONDOWN and state["pts"]:
-            state["pts"].pop()
+            st["pts"].append(p)
+            st["lab"].append(1)
+            st["dirty"] = True
+        elif ev == cv2.EVENT_RBUTTONDOWN:
+            if st["sam"]:
+                st["pts"].append(p)
+                st["lab"].append(0)
+                st["dirty"] = True
+            elif st["pts"]:
+                st["pts"].pop()
+                st["lab"].pop()
 
     cv2.namedWindow(WIN)
     cv2.setMouseCallback(WIN, on_mouse)
@@ -77,37 +129,73 @@ def main():
     while k < len(todo):
         name = todo[k]
         img = cv2.imread(os.path.join(RAW, "images", name + ".png"))
-        objects = []
-        state["pts"] = []
+        shape = img.shape[:2]
+        if sam is not None:
+            print(f"{name}: 준비 중…")
+            sam.set_image(img)
+        objects = []            # (종류, 테두리, 마스크)
+        st.update(pts=[], lab=[], dirty=False)
+        cur = None              # 지금 물건의 보이는 마스크(SAM)
         while True:
+            if st["sam"] and st["dirty"]:
+                st["dirty"] = False
+                cur = (visible_part(sam.mask(st["pts"], st["lab"]), [m for _, _, m in objects])
+                       if 1 in st["lab"] else None)
             vis = cv2.convertScaleAbs(img, alpha=VIEW_GAIN)
-            for c, p in objects:
+            for c, p, _ in objects:
                 q = np.round(p).astype(np.int32)
                 over = vis.copy()
                 cv2.fillPoly(over, [q], COLORS[c])
                 vis = cv2.addWeighted(over, 0.35, vis, 0.65, 0)
                 cv2.polylines(vis, [q], True, COLORS[c], 2)
-            if state["pts"]:
-                q = np.round(state["pts"]).astype(np.int32)
-                cv2.polylines(vis, [q], False, COLORS[state["cls"]], 2)
+            color = COLORS[st["cls"]]
+            if st["sam"]:
+                if cur is not None:
+                    over = vis.copy()
+                    over[cur] = color
+                    vis = cv2.addWeighted(over, 0.5, vis, 0.5, 0)
+                for (x, y), lb in zip(st["pts"], st["lab"]):
+                    cv2.circle(vis, (int(x), int(y)), 7, (0, 255, 0) if lb else (0, 0, 255), -1)
+            elif st["pts"]:
+                q = np.round(st["pts"]).astype(np.int32)
+                cv2.polylines(vis, [q], False, color, 2)
                 for x, y in q:
-                    cv2.circle(vis, (int(x), int(y)), 5, COLORS[state["cls"]], -1)
+                    cv2.circle(vis, (int(x), int(y)), 5, color, -1)
+            mode = "SAM" if st["sam"] else "hand"
             cv2.rectangle(vis, (0, 0), (vis.shape[1], 50), (0, 0, 0), -1)
-            cv2.putText(vis, f"{k + 1}/{len(todo)} [{state['cls']}] {len(objects)} done  1/2/3=class  "
-                        f"Space=close  z=undo obj  Enter=save  s=skip  x=discard",
-                        (10, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.7, COLORS[state["cls"]], 2)
+            cv2.putText(vis, f"{k + 1}/{len(todo)} {mode} [{st['cls']}] {len(objects)} done  1/2/3=class  "
+                        f"Space=add  u=undo pt  z=undo obj  m=mode  Enter=save  s=skip  x=discard",
+                        (10, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.62, color, 2)
             cv2.imshow(WIN, cv2.resize(vis, None, fx=SCALE, fy=SCALE))
             key = cv2.waitKey(30) & 0xFF
             if key == 27:
                 print("끝")
                 return
             if key in (ord("1"), ord("2"), ord("3")):
-                state["cls"] = ds.CLASSES[key - ord("1")]
-            elif key == 32 and len(state["pts"]) >= 3:
-                objects.append((state["cls"], list(state["pts"])))
-                state["pts"] = []
+                st["cls"] = ds.CLASSES[key - ord("1")]
+            elif key == ord("u") and st["pts"]:
+                st["pts"].pop()
+                st["lab"].pop()
+                st["dirty"] = True
+                cur = None
+            elif key == ord("m") and sam is not None:
+                st.update(sam=not st["sam"], pts=[], lab=[], dirty=False)
+                cur = None
+            elif key == 32:
+                if st["sam"] and cur is not None:
+                    p = mask_polygon(cur)
+                    if p is not None:
+                        objects.append((st["cls"], p, poly_mask(p, shape)))
+                elif not st["sam"] and len(st["pts"]) >= 3:
+                    m = visible_part(poly_mask(st["pts"], shape), [m for _, _, m in objects])
+                    p = mask_polygon(m)
+                    if p is not None:
+                        objects.append((st["cls"], p, poly_mask(p, shape)))
+                st.update(pts=[], lab=[], dirty=False)
+                cur = None
             elif key == ord("z") and objects:
                 objects.pop()
+                st["dirty"] = bool(st["pts"])
             elif key == ord("s"):
                 k += 1
                 break
@@ -117,7 +205,7 @@ def main():
                 k += 1
                 break
             elif key in (13, 10) and objects:
-                move_to_data(name, img, label_lines(objects, img.shape[1], img.shape[0]))
+                move_to_data(name, img, label_lines([(c, p) for c, p, _ in objects], shape[1], shape[0]))
                 print(f"{name}: 저장 ({len(objects)}개)")
                 k += 1
                 break
