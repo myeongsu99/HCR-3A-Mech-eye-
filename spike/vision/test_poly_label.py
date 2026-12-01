@@ -48,6 +48,43 @@ class SamHelperTests(unittest.TestCase):
         self.assertIsNone(pl.mask_polygon(np.zeros((10, 10), bool)))
 
 
+class PrelabelTests(unittest.TestCase):
+    def test_top_first_by_depth_and_no_depth_first(self):
+        """가까운(뎁스 작은) 물건이 위. 뎁스가 거의 없는 물건(투명 병)은 맨 위로 친다."""
+        a = np.zeros((10, 10), bool); a[0:5] = True
+        b = np.zeros((10, 10), bool); b[5:10] = True
+        c = np.zeros((10, 10), bool); c[:, 0:2] = True
+        depth = np.full((10, 10), 500.0, np.float32)
+        depth[0:5] = 520.0                       # a는 멀다(아래)
+        depth[:, 0:2] = np.nan                   # c는 뎁스 없음
+        self.assertEqual(pl.order_top_first([a, b, c], depth), [2, 1, 0])
+
+    def test_load_objects_round_trip(self):
+        lines = pl.label_lines([("paper_cup", [(10, 10), (60, 10), (60, 40), (10, 40)])], 100, 80)
+        objs = pl.load_objects(lines, (80, 100))
+        self.assertEqual(objs[0][0], "paper_cup")
+        self.assertAlmostEqual(int(objs[0][2].sum()), 51 * 31, delta=120)
+
+
+class EditTests(unittest.TestCase):
+    def objs(self):
+        a = np.zeros((60, 60), bool); a[10:30, 5:55] = True
+        pa = pl.mask_polygon(a)
+        return [("can", pa, pl.poly_mask(pa, a.shape))]
+
+    def test_put_in_front_cuts_existing(self):
+        """빠뜨린 물건이 위에 있으면(f) 기존 물건에서 그 자리를 뺀다."""
+        top = np.zeros((60, 60), bool); top[:, 25:35] = True
+        out = pl.put_in_front(self.objs(), top, "plastic_bottle", (60, 60))
+        self.assertEqual([c for c, _, _ in out], ["can", "plastic_bottle"])
+        self.assertFalse((out[0][2] & top).any())
+        self.assertEqual(int(out[1][2].sum()), int(top.sum()))
+
+    def test_object_at(self):
+        self.assertEqual(pl.object_at(self.objs(), 20, 15), 0)
+        self.assertIsNone(pl.object_at(self.objs(), 20, 50))
+
+
 class FolderTests(unittest.TestCase):
     def test_add_then_move_keeps_depth(self):
         with tempfile.TemporaryDirectory() as tmp:

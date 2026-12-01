@@ -6,8 +6,10 @@
   SAM 모드(기본): 왼쪽 클릭 = 물건 위 점(+) · 오른쪽 클릭 = 빼고 싶은 곳 점(−) → 테두리 자동
                   모자라면 + 점을 더, 넘치면 − 점을 찍는다. u = 마지막 점 취소
   손 모드(m으로 바꿈): 왼쪽 클릭 = 꼭짓점 추가 · 오른쪽 클릭 = 마지막 꼭짓점 취소
-  Space = 이 물건 넣기 · z = 마지막 물건 지우기 · m = SAM/손 모드 바꾸기
+  Space = 이 물건 넣기(이미 있는 물건 아래로) · f = 이 물건을 맨 위로 넣기(기존 물건에서 그 자리를 뺌)
+  d 다음 물건 클릭 = 그 물건 지우기 · z = 마지막 물건 지우기 · m = SAM/손 모드 바꾸기
   Enter = 이 장 저장하고 다음 · s = 건너뛰기 · x = 이 장 버리기 · Esc = 끝
+미리 라벨(auto_label.py)이 있으면 그것을 띄운다: 틀린 것은 d로 지우고, 빠진 것은 클릭해서 Space(아래)/f(위)로 넣는다.
 요령: 위에 있는 물건부터 넣는다. 나중에 넣는 물건에서 먼저 넣은 물건이 덮은 곳은 자동으로 빠진다(보이는 부분만).
 저장: data/images/mixed_<이름>.png, labels/…txt, depth/…npz. 끝난 원본은 mixed_raw에서 지움.
 """
@@ -53,6 +55,49 @@ def mask_polygon(mask):
     return max(polys, key=lambda p: cv2.contourArea(p.astype(np.float32)))
 
 
+def put_in_front(objects, mask, cls, shape):
+    """빠뜨린 물건을 맨 위로 넣는다: 기존 물건들에서 그 자리를 빼고(다 가려진 것은 없앰) 새 물건은 통째로."""
+    out = []
+    for c, _, m in objects:
+        p = mask_polygon(m & ~mask)
+        if p is not None:
+            out.append((c, p, poly_mask(p, shape)))
+    p = mask_polygon(mask)
+    if p is not None:
+        out.append((cls, p, poly_mask(p, shape)))
+    return out
+
+
+def object_at(objects, x, y):
+    """화소 (x, y)를 덮은 물건 번호, 없으면 None."""
+    hits = [i for i, (_, _, m) in enumerate(objects) if m[int(round(y)), int(round(x))]]
+    return hits[-1] if hits else None
+
+
+def order_top_first(masks, depth, min_valid=0.2):
+    """물건 순서(위 → 아래): 마스크 안 뎁스(카메라 거리) 중앙값이 작을수록 위.
+    뎁스가 min_valid보다 적게 나온 물건(투명 병: 뎁스가 병을 뚫고 아래를 봄)은 맨 위로 친다."""
+    keys = []
+    for m in masks:
+        d = depth[m]
+        ok = np.isfinite(d) & (d > 0)
+        keys.append(-np.inf if d.size == 0 or ok.mean() < min_valid else float(np.median(d[ok])))
+    return sorted(range(len(masks)), key=lambda i: keys[i])
+
+
+def load_objects(lines, shape):
+    """YOLO 라벨 줄들 → [(종류, 테두리, 마스크)] (미리 라벨을 고칠 때)."""
+    h, w = shape
+    out = []
+    for line in lines:
+        v = line.split()
+        if len(v) < 7:
+            continue
+        p = np.array(v[1:], float).reshape(-1, 2) * [w, h]
+        out.append((ds.CLASSES[int(v[0])], p, poly_mask(p, shape)))
+    return out
+
+
 def poly_mask(poly, shape):
     m = np.zeros(shape, np.uint8)
     cv2.fillPoly(m, [np.round(poly).astype(np.int32)], 1)
@@ -73,6 +118,13 @@ class Sam:
     def mask(self, pts, labels):
         """→ bool 마스크, SAM이 아무것도 못 내면 None(점을 더 찍게)."""
         r = self.p(points=[[list(map(float, q)) for q in pts]], labels=[list(labels)])
+        if r[0].masks is None or len(r[0].masks.data) == 0:
+            return None
+        return r[0].masks.data[0].cpu().numpy().astype(bool)
+
+    def box_mask(self, box):
+        """상자(x1 y1 x2 y2 화소) 하나 → bool 마스크 또는 None."""
+        r = self.p(bboxes=[list(map(float, box))])
         if r[0].masks is None or len(r[0].masks.data) == 0:
             return None
         return r[0].masks.data[0].cpu().numpy().astype(bool)
@@ -109,11 +161,13 @@ def main():
     todo = sorted(os.path.basename(p)[:-4] for p in glob.glob(os.path.join(RAW, "images", "*.png")))
     print(f"라벨할 장 {len(todo)}장")
     sam = None if args.manual else Sam()
-    st = {"pts": [], "lab": [], "cls": "can", "sam": sam is not None, "dirty": False}
+    st = {"pts": [], "lab": [], "cls": "can", "sam": sam is not None, "dirty": False, "delete": False, "kill": None}
 
     def on_mouse(ev, x, y, *_):
         p = (x / SCALE, y / SCALE)
-        if ev == cv2.EVENT_LBUTTONDOWN:
+        if ev == cv2.EVENT_LBUTTONDOWN and st["delete"]:
+            st["kill"] = p
+        elif ev == cv2.EVENT_LBUTTONDOWN:
             st["pts"].append(p)
             st["lab"].append(1)
             st["dirty"] = True
@@ -136,16 +190,25 @@ def main():
         if sam is not None:
             print(f"{name}: 준비 중…")
             sam.set_image(img)
-        objects = []            # (종류, 테두리, 마스크)
+        lp = os.path.join(RAW, "labels", name + ".txt")
+        objects = load_objects(open(lp, encoding="utf-8").read().splitlines(), shape) if os.path.exists(lp) else []
+        # (종류, 테두리, 마스크). 미리 라벨(auto_label.py)이 있으면 그대로 띄워 고친다
         st.update(pts=[], lab=[], dirty=False)
         cur = None              # 지금 물건의 보이는 마스크(SAM)
         while True:
             if st["sam"] and st["dirty"]:
                 st["dirty"] = False
                 m = sam.mask(st["pts"], st["lab"]) if 1 in st["lab"] else None
+                st["raw"] = m
                 cur = None if m is None else visible_part(m, [om for _, _, om in objects])
                 if m is None and 1 in st["lab"]:
                     print("  테두리 없음 — 물건 위에 점을 더 찍거나 u로 마지막 점 취소")
+            if st["kill"] is not None:
+                i = object_at(objects, *st["kill"])
+                if i is not None:
+                    print(f"  지움: {objects[i][0]}")
+                    del objects[i]
+                st.update(kill=None, delete=False)
             vis = cv2.convertScaleAbs(img, alpha=VIEW_GAIN)
             for c, p, _ in objects:
                 q = np.round(p).astype(np.int32)
@@ -166,10 +229,10 @@ def main():
                 cv2.polylines(vis, [q], False, color, 2)
                 for x, y in q:
                     cv2.circle(vis, (int(x), int(y)), 5, color, -1)
-            mode = "SAM" if st["sam"] else "hand"
+            mode = "DELETE: click object" if st["delete"] else "SAM" if st["sam"] else "hand"
             cv2.rectangle(vis, (0, 0), (vis.shape[1], 50), (0, 0, 0), -1)
             cv2.putText(vis, f"{k + 1}/{len(todo)} {mode} [{st['cls']}] {len(objects)} done  1/2/3=class  "
-                        f"Space=add  u=undo pt  z=undo obj  m=mode  Enter=save  s=skip  x=discard",
+                        f"Space=add(under) f=add(on top) d=delete u z m Enter s x",
                         (10, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.62, color, 2)
             cv2.imshow(WIN, cv2.resize(vis, None, fx=SCALE, fy=SCALE))
             key = cv2.waitKey(30) & 0xFF
@@ -198,6 +261,12 @@ def main():
                         objects.append((st["cls"], p, poly_mask(p, shape)))
                 st.update(pts=[], lab=[], dirty=False)
                 cur = None
+            elif key == ord("f") and st["sam"] and st.get("raw") is not None:
+                objects = put_in_front(objects, st["raw"], st["cls"], shape)
+                st.update(pts=[], lab=[], dirty=False, raw=None)
+                cur = None
+            elif key == ord("d"):
+                st["delete"] = not st["delete"]
             elif key == ord("z") and objects:
                 objects.pop()
                 st["dirty"] = bool(st["pts"])
