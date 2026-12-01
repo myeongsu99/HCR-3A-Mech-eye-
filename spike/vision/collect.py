@@ -110,8 +110,11 @@ def label_shot(img, depth, K, T_cam, cls_id, min_height, roi=None):
     return scene, ds.lines_from_scene(scene, cls_id, hull=ds.CLASSES[cls_id] in HULL_CLASSES)
 
 
-def draw(img, lines, label, counts, message):
-    vis = img.copy()
+VIEW_GAIN = 1.4           # 창에 보이는 그림만 밝게(저장하는 사진·카메라 설정은 그대로)
+
+
+def draw(img, lines, label, counts, message, gain=1.0):
+    vis = cv2.convertScaleAbs(img, alpha=gain) if gain != 1.0 else img.copy()
     h, w = vis.shape[:2]
     color = COLORS[label]
     for line in lines:
@@ -146,6 +149,7 @@ def main():
     ap.add_argument("--min-height", type=float, default=3.0,
                     help="작업대보다 이만큼 높은 화소를 물건으로(mm). 낮을수록 테두리가 바닥까지 붙음")
     ap.add_argument("--from", dest="src", help="image.png + depth.npy 폴더로 한 장만 라벨")
+    ap.add_argument("--view-gain", type=float, default=VIEW_GAIN, help="창 그림 밝기 배수(저장 사진은 그대로)")
     ap.add_argument("--site", help="집는 통 안에서 찍기: 현장 폴더(예 sites/demo). 통 바닥 영역만 라벨, 카메라 자세도 현장 것")
     args = ap.parse_args()
     cls_id = ds.CLASSES.index(args.label)
@@ -175,7 +179,8 @@ def main():
     cv2.namedWindow(WIN)
     try:
         while True:
-            cv2.imshow(WIN, cv2.resize(draw(img, lines, args.label, counts, message), None, fx=SCALE, fy=SCALE))
+            cv2.imshow(WIN, cv2.resize(draw(img, lines, args.label, counts, message, args.view_gain), None,
+                                       fx=SCALE, fy=SCALE))
             key = cv2.waitKey(50) & 0xFF
             if key == 27:
                 break
@@ -187,7 +192,7 @@ def main():
                 except ValueError as exc:
                     lines, message = [], "failed (see console)"; print("실패:", exc)
                     continue
-                if not lines:
+                if not lines and args.label != "plastic_bottle":   # 투명 병은 뎁스가 거의 없음 → bottle_label.py로 라벨
                     message = "no object found - not saved"; print("물건을 못 찾음, 저장 안 함")
                     continue
                 last = f"{args.label}_{time.strftime('%Y%m%d_%H%M%S')}"

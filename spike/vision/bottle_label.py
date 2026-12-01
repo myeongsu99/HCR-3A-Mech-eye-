@@ -4,7 +4,7 @@
 실행: .\\.venv\\Scripts\\python.exe spike/vision/bottle_label.py [--all]
   기본은 아직 손으로 안 한 plastic_bottle_* 장만. --all 이면 전부 다시.
 키(창): 왼쪽 클릭 1번 = 뚜껑 끝, 2번 = 바닥 끝 → 테두리 미리보기
-        Enter = 저장하고 다음 · r = 다시 찍기 · s = 건너뛰기(기존 라벨 그대로) · x = 이 장 지우기 · Esc = 끝
+        a = 이 병 넣고 다음 병 찍기(한 장에 여러 병) · Enter = (지금 병까지) 저장하고 다음 장 · r = 다시 찍기 · s = 건너뛰기(기존 라벨 그대로) · x = 이 장 지우기 · Esc = 끝
 자동 라벨 원본은 data/rejected/labels_bottle_auto/에 백업. 손으로 한 장 목록은 data/bottle_manual.txt.
 """
 import argparse
@@ -25,6 +25,7 @@ import dataset as ds  # noqa: E402
 K_TEXTURE = np.array([[1809.73, 0, 637.53], [0, 1810.08, 535.47], [0, 0, 1]])
 WIN = "bottle-label"
 SCALE = 0.75
+VIEW_GAIN = 1.4
 
 
 @dataclass
@@ -120,17 +121,19 @@ def main():
         img = cv2.imread(os.path.join(args.root, "images", name + ".png"))
         tz = table_z(ds.load_depth(args.root, name), K_TEXTURE, T_cam)
         clicks.clear()
+        polys = []
         while True:
-            vis = img.copy()
+            vis = cv2.convertScaleAbs(img, alpha=VIEW_GAIN)        # 창에서만 밝게(저장 사진은 그대로)
             poly = outline_px(clicks[0], clicks[1], K_TEXTURE, T_cam, tz, d) if len(clicks) == 2 else None
-            if poly is not None:
+            for q in polys + ([poly] if poly is not None else []):
                 over = vis.copy()
-                cv2.fillPoly(over, [poly.astype(np.int32)], (255, 160, 0))
+                cv2.fillPoly(over, [q.astype(np.int32)], (255, 160, 0))
                 vis = cv2.addWeighted(over, 0.35, vis, 0.65, 0)
-                cv2.polylines(vis, [poly.astype(np.int32)], True, (255, 160, 0), 2)
+                cv2.polylines(vis, [q.astype(np.int32)], True, (255, 160, 0), 2)
             for i, c in enumerate(clicks):
                 cv2.circle(vis, (int(c[0]), int(c[1])), 8, (0, 0, 255) if i == 0 else (0, 255, 0), -1)
-            msg = ["click CAP end", "click BOTTOM end", "Enter=save  r=redo"][len(clicks)]
+            msg = ["click CAP end", "click BOTTOM end", "a=add+next bottle  Enter=save  r=redo"][len(clicks)]
+            msg = f"[{len(polys)} added] " + msg if polys else msg
             cv2.rectangle(vis, (0, 0), (vis.shape[1], 50), (0, 0, 0), -1)
             cv2.putText(vis, f"{k + 1}/{len(todo)} {name}  {msg}  s=skip x=delete Esc=quit", (10, 35),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
@@ -140,6 +143,9 @@ def main():
                 return
             if key == ord("r"):
                 clicks.clear()
+            elif key == ord("a") and poly is not None:
+                polys.append(poly)
+                clicks.clear()
             elif key == ord("s"):
                 k += 1
                 break
@@ -148,12 +154,13 @@ def main():
                 print(f"{name}: 지움")
                 k += 1
                 break
-            elif key in (13, 10) and poly is not None:
+            elif key in (13, 10) and (poly is not None or polys):
                 lp = os.path.join(args.root, "labels", name + ".txt")
                 if os.path.exists(lp) and name not in done:
                     shutil.copy(lp, bak)
                 with open(lp, "w", encoding="utf-8") as f:
-                    f.write(label_line(poly, img.shape[1], img.shape[0]) + "\n")
+                    for q in polys + ([poly] if poly is not None else []):
+                        f.write(label_line(q, img.shape[1], img.shape[0]) + "\n")
                 done.add(name)
                 with open(done_path, "w", encoding="utf-8") as f:
                     f.write("\n".join(sorted(done)) + "\n")
