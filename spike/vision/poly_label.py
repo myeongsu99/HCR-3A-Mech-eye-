@@ -64,14 +64,17 @@ class Sam:
 
     def __init__(self, weights=SAM_WEIGHTS):
         from ultralytics.models.sam import SAM2Predictor
-        self.p = SAM2Predictor(overrides=dict(conf=0.25, task="segment", mode="predict", imgsz=1024, model=weights,
+        self.p = SAM2Predictor(overrides=dict(conf=0.0, task="segment", mode="predict", imgsz=1024, model=weights,
                                               save=False, verbose=False))
 
     def set_image(self, img):
         self.p.set_image(img)
 
     def mask(self, pts, labels):
+        """→ bool 마스크, SAM이 아무것도 못 내면 None(점을 더 찍게)."""
         r = self.p(points=[[list(map(float, q)) for q in pts]], labels=[list(labels)])
+        if r[0].masks is None or len(r[0].masks.data) == 0:
+            return None
         return r[0].masks.data[0].cpu().numpy().astype(bool)
 
 
@@ -139,8 +142,10 @@ def main():
         while True:
             if st["sam"] and st["dirty"]:
                 st["dirty"] = False
-                cur = (visible_part(sam.mask(st["pts"], st["lab"]), [m for _, _, m in objects])
-                       if 1 in st["lab"] else None)
+                m = sam.mask(st["pts"], st["lab"]) if 1 in st["lab"] else None
+                cur = None if m is None else visible_part(m, [om for _, _, om in objects])
+                if m is None and 1 in st["lab"]:
+                    print("  테두리 없음 — 물건 위에 점을 더 찍거나 u로 마지막 점 취소")
             vis = cv2.convertScaleAbs(img, alpha=VIEW_GAIN)
             for c, p, _ in objects:
                 q = np.round(p).astype(np.int32)
