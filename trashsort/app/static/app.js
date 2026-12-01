@@ -35,12 +35,16 @@ function render(s) {
   $("b-cloud").style.display = vg ? "block" : "none";
   if (vg) {
     $("vg-count").textContent = `성공 ${vg.ok} / 시도 ${vg.tries}`;
-    if (vg.mark && vg.mark.n !== markN) {        // 닫을 때마다 판정 결과를 3초 보여 줌
+    if (vg.mark && vg.mark.n !== markN) {        // 닫을 때마다 판정 결과를 3초 보여 줌(일시정지 중에는 계속)
       markN = vg.mark.n;
       $("vmark").textContent = vg.mark.ok ? "가상 잡기 성공" : "가상 잡기 실패: " + vg.mark.reason;
       $("vmark").className = vg.mark.ok ? "ok" : "ng";
       clearTimeout(markTimer);
-      markTimer = setTimeout(() => { $("vmark").className = ""; }, 3000);
+      const hide = () => {
+        if (state.startsWith("일시정지")) { markTimer = setTimeout(hide, 500); return; }
+        $("vmark").className = "";
+      };
+      markTimer = setTimeout(hide, 3000);
     }
   }
   if (s.warnings && s.warnings.length) b.push("경고: " + s.warnings[0]);
