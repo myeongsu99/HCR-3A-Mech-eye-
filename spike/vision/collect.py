@@ -144,7 +144,9 @@ def count_existing(root):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--label", required=True, choices=ds.CLASSES)
+    ap.add_argument("--label", choices=ds.CLASSES)
+    ap.add_argument("--raw", action="store_true",
+                    help="겹친·섞인 장면: 라벨 없이 data/mixed_raw/에 저장(poly_label.py로 손 라벨)")
     ap.add_argument("--root", default=DATA)
     ap.add_argument("--min-height", type=float, default=3.0,
                     help="작업대보다 이만큼 높은 화소를 물건으로(mm). 낮을수록 테두리가 바닥까지 붙음")
@@ -152,6 +154,11 @@ def main():
     ap.add_argument("--view-gain", type=float, default=VIEW_GAIN, help="창 그림 밝기 배수(저장 사진은 그대로)")
     ap.add_argument("--site", help="집는 통 안에서 찍기: 현장 폴더(예 sites/demo). 통 바닥 영역만 라벨, 카메라 자세도 현장 것")
     args = ap.parse_args()
+    if not args.label and not args.raw:
+        ap.error("--label 또는 --raw")
+    if args.raw:
+        args.label, args.root = "can", os.path.join(args.root, "mixed_raw")   # 색만 캔
+    prefix = ds.MIXED if args.raw else args.label
     cls_id = ds.CLASSES.index(args.label)
     ds.write_data_yaml(args.root)
     T_cam, roi_of = site_view(args.site) if args.site else (camera_pose(), None)
@@ -187,22 +194,22 @@ def main():
             if key in (13, 10, 32):
                 img, depth = cam.capture_rgbd()
                 try:
-                    _, lines = label_shot(img, depth, cam.K, T_cam, cls_id, args.min_height,
-                                          roi_of(depth, cam.K) if roi_of else None)
+                    _, lines = ([], []) if args.raw else label_shot(img, depth, cam.K, T_cam, cls_id, args.min_height,
+                                                                     roi_of(depth, cam.K) if roi_of else None)
                 except ValueError as exc:
                     lines, message = [], "failed (see console)"; print("실패:", exc)
                     continue
-                if not lines and args.label != "plastic_bottle":   # 투명 병은 뎁스가 거의 없음 → bottle_label.py로 라벨
+                if not lines and not args.raw and args.label != "plastic_bottle":   # 투명 병은 뎁스가 거의 없음 → bottle_label.py로 라벨
                     message = "no object found - not saved"; print("물건을 못 찾음, 저장 안 함")
                     continue
-                last = f"{args.label}_{time.strftime('%Y%m%d_%H%M%S')}"
+                last = f"{prefix}_{time.strftime('%Y%m%d_%H%M%S')}"
                 ds.write_sample(args.root, last, img, lines, depth=depth)
-                counts[args.label] = counts.get(args.label, 0) + 1
+                counts[prefix] = counts.get(prefix, 0) + 1
                 message = f"saved {last} ({len(lines)})"
                 print(message)
             elif key == ord("d") and last:
                 ds.delete_sample(args.root, last)
-                counts[args.label] -= 1
+                counts[prefix] -= 1
                 message = f"deleted {last}"
                 print(message)
                 last, lines = None, []

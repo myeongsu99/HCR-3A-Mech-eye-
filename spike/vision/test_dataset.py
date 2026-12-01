@@ -134,6 +134,14 @@ class SplitTests(unittest.TestCase):
         self.assertTrue(set(val) <= set(val2))
 
 
+    def test_mixed_scenes_split_too(self):
+        """여러 종류가 섞인(겹친) 장면 mixed_*도 학습·검증에 들어간다."""
+        names = self.NAMES + [f"mixed_{i:03d}" for i in range(10)]
+        train, val = ds.split_names(names)
+        self.assertEqual(set(train) | set(val), set(names))
+        self.assertEqual(sum(v.startswith("mixed_") for v in val), 2)
+
+
 class FileTests(unittest.TestCase):
     def test_depth_saved_and_deleted(self):
         """다음에 라벨 방법을 고쳐 다시 만들 수 있게 뎁스도 같이 저장(0.1mm 단위 정수, 압축)."""

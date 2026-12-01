@@ -32,7 +32,7 @@ def write_split(root: str):
         f.write(f"path: {os.path.abspath(root)}\ntrain: splits/train.txt\nval: splits/val.txt\nnames:\n")
         for i, n in enumerate(ds.CLASSES):
             f.write(f"  {i}: {n}\n")
-    for c in ds.CLASSES:
+    for c in ds.CLASSES + (ds.MIXED,):
         nt = sum(n.startswith(c + "_") for n in train)
         nv = sum(n.startswith(c + "_") for n in val)
         print(f"  {c:<15} 학습 {nt:3d}장, 검증 {nv:3d}장")

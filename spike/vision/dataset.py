@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 CLASSES = ("plastic_bottle", "can", "paper_cup")
+MIXED = "mixed"           # 여러 종류가 섞이거나 겹친 장면(손으로 테두리 라벨, poly_label.py) 이름 앞머리
 MIN_POLY_AREA = 200       # 이보다 작은 조각(화소)은 잡티로 버림
 MIN_LABEL_AREA = 5000    # 학습 라벨로 쓸 최소 넓이(화소). 11-19 캔 한 개 약 8–10만, 어두운 캔 옆 뎁스 조각 600–4300
 MERGE_GAP = 10.0          # 조각 합치기 거리(화소, 약 3mm). 따로 놓은 물건은 2cm 넘게(약 70화소) 떨어뜨림
@@ -115,7 +116,7 @@ def split_names(names: Sequence[str], every: int = 5):
     """종류마다 이름(= 찍은 시각) 순으로 every장마다 1장을 검증으로. 나중에 찍은 사진은 뒤에 붙으므로
     사진을 더해도 기존 장의 학습/검증 배정이 바뀌지 않는다."""
     train, val = [], []
-    for c in CLASSES:
+    for c in CLASSES + (MIXED,):
         mine = sorted(n for n in names if n.startswith(c + "_"))
         for i, n in enumerate(mine):
             (val if i % every == every // 2 else train).append(n)
