@@ -20,7 +20,7 @@
   "close_di": 1,
   "virtual": true
  },
- "model": "../../spike/vision/runs/full_v2/weights/best.pt",
+ "model": "../../spike/vision/runs/full_v3/weights/best.pt",
  "bins": {
   "can": {
    "point": [
