@@ -155,6 +155,8 @@ class Runner:
                 gap = math.dist(self.robot.state().position, nxt[:3, 3])
                 if gap > RESUME_MAX_MM:
                     return False, f"멈춘 자리에서 다음 목표까지 {gap:.0f}mm — 홈으로 옮기세요"
+            elif p is None and not self.cell.at_home():     # 이어 갈 사이클 없음(홈으로 가던 중) → 다음은 홈 사진부터
+                return False, "홈으로 가던 중에 멈췄습니다 — [홈으로]를 누르세요"
         return self._launch(self._run_resume, "계속", ("일시정지",))
 
     def go_home(self):

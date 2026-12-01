@@ -22,6 +22,7 @@ class SimParityTests(unittest.TestCase):
         from trashsort.app import server
         runner, _ = server.build(server.parse_args(["--site", SITE, "--sim", REPLAY]))
         new = runner.cell
+        new.out_dir = None                       # 현장 output/에 시험 사진을 남기지 않음
         new_shot = new.shoot()
         new_steps, new_problems = new.plan(new_shot.grasps[0], new_shot.top)
 

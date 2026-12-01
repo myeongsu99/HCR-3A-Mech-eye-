@@ -170,6 +170,24 @@ class RunnerTests(unittest.TestCase):
         self.assertIn((330.0, -95.0, 370.0), after)
         self.assertEqual(after[0], (290.0, -105.0, 380.0))         # 못 간 3번째 목표부터
 
+    def test_resume_after_pause_on_way_home_refuses_mid_air(self):
+        """홈으로 가는 도중(못 잡아 돌아갈 때도 같음) 일시정지 → [계속]: 이어 갈 사이클이 없으니 공중에서 사진 찍고
+        다음 사이클로 가면 안 된다. 홈으로 먼저 옮기라고 거절."""
+        self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])}, move_time=0.2)
+        s.place([380.0, -40.0, 380.0])                             # 홈에서 약 170mm → 직선 3걸음
+        s.on_move = lambda n, p: n == 1 and threading.Thread(target=self.r.pause).start()
+        self.assertTrue(self.r.go_home()[0])
+        self.assertTrue(wait_for(lambda: self.r.snapshot()["state"] == "일시정지"))
+        self.assertTrue(wait_for(lambda: not self.r._worker.is_alive(), 5.0))
+        s.on_move = None
+        ok, msg = self.r.resume()
+        self.assertFalse(ok)
+        self.assertIn("홈으로", msg)
+        time.sleep(0.3)
+        self.assertEqual(cell.shoot_count, 0)
+        self.assertTrue(self.r.go_home()[0])                       # 홈으로는 그대로 됨
+        self.assertTrue(wait_for(lambda: self.r.snapshot()["reason"] == "홈 도착"))
+
     def test_estop_from_other_thread_blocks_moves(self):
         pts = [(250, -115, 390), (270, -110, 385), (290, -105, 380)]
         self.r, s, _ = make([shot([("can", 300, -80)])], {"can": ([move(*pts)], [])}, move_time=0.5)
