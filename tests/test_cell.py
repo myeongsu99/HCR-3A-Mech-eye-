@@ -294,6 +294,39 @@ class PickCellTests(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(steps[0].label, "접근")
 
+    def test_shoot_saves_replayable_folder(self):
+        """홈 사진마다 out_dir/shots/<시각>/에 원본·뎁스·K(다시 돌려 보기 형식)와 표시 그림·결과를 남긴다."""
+        import json
+        import tempfile
+        from trashsort.drivers.sim import ReplayCamera
+        with tempfile.TemporaryDirectory() as d:
+            c = self.cell(*self.scene())
+            c.out_dir = d
+            c.shoot()
+            folders = os.listdir(os.path.join(d, "shots"))
+            self.assertEqual(len(folders), 1)
+            f = os.path.join(d, "shots", folders[0])
+            for name in ("image.png", "depth.npy", "K.json", "view.png", "result.json"):
+                self.assertTrue(os.path.isfile(os.path.join(f, name)), name)
+            cam = ReplayCamera(f)
+            np.testing.assert_allclose(cam.K, tg.K)
+            with open(os.path.join(f, "result.json"), encoding="utf-8") as fh:
+                r = json.load(fh)
+            self.assertEqual([x["cls"] for x in r["detections"]], ["can", "can"])
+            self.assertEqual(len(r["grasps"]), 1)
+            self.assertEqual(len(r["rejected"]), 1)
+            self.assertIn("joint", r["robot"])
+
+    def test_shoot_save_failure_does_not_stop(self):
+        """저장에 실패해도(디스크·권한) 운전은 계속, 기록에 한 줄."""
+        logs = []
+        c = self.cell(*self.scene())
+        c.log = logs.append
+        c.out_dir = os.path.join(REPO, "tests", "scenes.py", "not_a_dir")   # 파일 밑이라 폴더를 못 만듦
+        shot = c.shoot()
+        self.assertEqual(len(shot.grasps), 1)
+        self.assertTrue(any("사진 저장 실패" in line for line in logs), logs)
+
     def test_check_pose_needs_mount(self):
         with self.assertRaises(ValueError):
             cell.check_pose(DEMO_BINS["can"], HOME_T, cfg(), None)

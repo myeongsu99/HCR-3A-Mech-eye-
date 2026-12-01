@@ -4,6 +4,7 @@
 → 종류별 통 위 → 내려가 벌리기 → 통 위로 → 확인 자세(카메라가 통 바로 위) 찍기 → 홈.
 공중 연습(air > 0): 홈 말고 모든 자세를 air mm 위에서 같은 경로로. 잡는 높이까지 내려가는 실제 모드는 진짜 그리퍼가 있을 때만.
 """
+import json
 import math
 import os
 import time
@@ -334,8 +335,37 @@ class PickCell:
         frame = self.cam.capture()
         img, depth = frame.rgb, frame.depth
         T_cam = self.camera_T(s.position, s.orientation, s.joint[5])
+        self._state = s
         P = vision.depth_to_base(depth, self.cam.K, T_cam)
         return img, depth, T_cam, P, np.isfinite(P[..., 2])
+
+    def _save_shot(self, img, depth, view, dets, grasps, rejected) -> None:
+        """홈 사진 한 장을 out_dir/shots/<시각>/에: image.png·depth.npy·K.json(--sim으로 다시 돌려 보기 형식),
+        view.png(검출·잡기 표시), result.json(로봇 자세, 검출, 잡기, 못 잡은 이유). 실패해도 운전은 계속."""
+        try:
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+            folder = os.path.join(self.out_dir, "shots", stamp)
+            os.makedirs(folder, exist_ok=True)
+            cv2.imwrite(os.path.join(folder, "image.png"), img)
+            np.save(os.path.join(folder, "depth.npy"), depth)
+            cv2.imwrite(os.path.join(folder, "view.png"), view)
+            with open(os.path.join(folder, "K.json"), "w", encoding="utf-8") as f:
+                json.dump({"K": np.asarray(self.cam.K, float).tolist()}, f)
+            s = self._state
+            result = {
+                "robot": {"position": list(map(float, s.position)), "orientation": list(map(float, s.orientation)),
+                          "joint": list(map(float, s.joint))},
+                "detections": [{"cls": d.cls, "conf": round(float(d.conf), 3), "pixels": int(d.mask.sum())}
+                               for d in dets],
+                "grasps": [{"det": g.det, "cls": g.cls, "state": g.state, "score": round(float(g.score), 3),
+                            "center": np.round(g.center, 1).tolist(), "yaw": round(float(g.yaw), 1),
+                            "tilt": float(g.tilt)} for g in grasps],
+                "rejected": [{"det": i, "cls": dets[i].cls, "reason": why} for i, why in rejected],
+            }
+            with open(os.path.join(folder, "result.json"), "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, indent=1)
+        except Exception as e:  # noqa: BLE001 — 진단용 저장이 운전을 막으면 안 됨
+            self.log(f"  사진 저장 실패: {e}")
 
     def shoot(self) -> Shot:
         img, depth, T_cam, P, valid = self._capture()
@@ -358,8 +388,10 @@ class PickCell:
             from . import virtual_grip as vg
             keep = self.gripper.kept() if hasattr(self.gripper, "kept") else []
             scene = vg.build_scene(dets, P, valid, img, self.cam.K, T_cam, table, keep=keep, skip_xy=self.skip_xy)
-        return Shot(vision.draw_grasps(img, dets, grasps, rejected, self.cam.K, T_cam, self.spec), grasps, top, objects,
-                    scene)
+        view = vision.draw_grasps(img, dets, grasps, rejected, self.cam.K, T_cam, self.spec)
+        if self.out_dir:
+            self._save_shot(img, depth, view, dets, grasps, rejected)
+        return Shot(view, grasps, top, objects, scene)
 
     def _objects(self, dets, T_cam, table, P, valid):
         """→ (가장 높은 물건 윗면 z, [(종류, 베이스 xy)]) — 잡기 후보가 없는 물건도 포함."""
