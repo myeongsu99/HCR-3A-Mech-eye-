@@ -35,14 +35,22 @@ class SamHelperTests(unittest.TestCase):
         self.assertFalse((vis & top).any())
         self.assertEqual(int(vis.sum()), int(lower.sum()) - 100)
 
-    def test_mask_polygon_keeps_largest_piece(self):
-        """아래 물건이 위 물건에 갈려 두 조각이면 큰 조각만(두 물건으로 배우지 않게)."""
-        m = np.zeros((100, 100), np.uint8)
-        m[10:30, 10:90] = 1          # 큰 조각 1600
-        m[60:70, 10:30] = 1          # 작은 조각 200
-        p = pl.mask_polygon(m.astype(bool))
-        self.assertIsNotNone(p)
-        self.assertTrue((p[:, 1] < 40).all())
+    def test_split_object_joined_into_one_polygon(self):
+        """아래 물건이 위 물건에 갈려 두 조각이면 두 조각을 한 테두리로 잇는다(한 물건, 두 물건으로 배우지 않게)."""
+        m = np.zeros((100, 100), bool)
+        m[10:30, 10:90] = True       # 조각 1600
+        m[60:80, 10:70] = True       # 조각 1200 (가운데 30~60은 위 물건에 가려짐)
+        p = pl.mask_polygon(m)
+        filled = pl.poly_mask(p, m.shape)
+        self.assertGreater(np.count_nonzero(filled & m), 0.95 * m.sum())
+        self.assertLess(np.count_nonzero(filled & ~m), 0.05 * m.sum())
+
+    def test_specks_dropped(self):
+        m = np.zeros((100, 100), bool)
+        m[10:50, 10:90] = True       # 물건 3200
+        m[80:84, 80:84] = True       # 테두리 잡티 16
+        filled = pl.poly_mask(pl.mask_polygon(m), m.shape)
+        self.assertFalse(filled[82, 82])
 
     def test_mask_polygon_none_for_empty(self):
         self.assertIsNone(pl.mask_polygon(np.zeros((10, 10), bool)))
@@ -77,7 +85,7 @@ class EditTests(unittest.TestCase):
         top = np.zeros((60, 60), bool); top[:, 25:35] = True
         out = pl.put_in_front(self.objs(), top, "plastic_bottle", (60, 60))
         self.assertEqual([c for c, _, _ in out], ["can", "plastic_bottle"])
-        self.assertFalse((out[0][2] & top).any())
+        self.assertLess(np.count_nonzero(out[0][2] & top), 30)   # 갈린 두 조각을 잇는 폭 0 다리가 지나는 한 줄뿐
         self.assertEqual(int(out[1][2].sum()), int(top.sum()))
 
     def test_object_at(self):

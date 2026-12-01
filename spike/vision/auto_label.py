@@ -2,7 +2,7 @@
 보이는 부분만 남긴다. 결과는 data/mixed_raw/labels/에 쓰고, poly_label.py가 그것을 띄워 사람이 고친다.
 로봇·카메라 안 씀. 집는 통 밖 검출(옆 통 물건)은 뺀다.
 
-실행: .\\.venv\\Scripts\\python.exe spike/vision/auto_label.py [--model runs/full_v3/weights/best.pt] [--sheet 미리보기.jpg]
+실행: .\\.venv\\Scripts\\python.exe spike/vision/auto_label.py [--model <best.pt, 기본: 현장 site.json의 모델>] [--sheet 미리보기.jpg]
 """
 import argparse
 import glob
@@ -54,16 +54,19 @@ def prelabel(img, depth, yolo, sam, gate, conf=0.25, device=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default=os.path.join(HERE, "runs", "full_v3", "weights", "best.pt"))
+    ap.add_argument("--model", help="인식 모델(기본: 현장 site.json이 쓰는 모델)")
     ap.add_argument("--site", default=os.path.join(REPO, "sites", "demo"))
     ap.add_argument("--sheet", help="미리보기 한 장(모든 사진 축소)")
     ap.add_argument("--device", help="cpu 등(학습이 GPU를 쓰는 중일 때)")
     args = ap.parse_args()
     from trashsort import config
     from ultralytics import YOLO
-    yolo, sam = YOLO(args.model), pl.Sam(device=args.device)
+    cfg = config.load_site(args.site, check_files=False)
+    model = args.model or cfg.model
+    print("모델:", model)
+    yolo, sam = YOLO(model), pl.Sam(device=args.device)
     T_cam, _ = collect.site_view(args.site)
-    ws = config.load_site(args.site, check_files=False).workspace
+    ws = cfg.workspace
     names = sorted(os.path.basename(p)[:-4] for p in glob.glob(os.path.join(pl.RAW, "images", "*.png")))
     tiles = []
     for name in names:

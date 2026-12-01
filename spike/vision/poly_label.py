@@ -47,12 +47,19 @@ def visible_part(mask, earlier):
     return out
 
 
+MIN_PIECE = 500          # 이보다 작은 조각(화소)은 테두리 잡티로 버림. 큰 조각들은 한 물건으로 이음
+
+
 def mask_polygon(mask):
-    """마스크 → 가장 큰 조각의 바깥 테두리 (N, 2) 화소. 없으면 None."""
-    polys = ds.mask_to_polygons(mask)
+    """마스크 → 테두리 (N, 2) 화소, 없으면 None. 위 물건에 갈려 여러 조각이면 폭 0의 다리로 이어 한 테두리로
+    (YOLO 라벨은 물건 하나에 한 줄 — Ultralytics의 COCO 변환과 같은 방식)."""
+    polys = ds.mask_to_polygons(mask, MIN_PIECE) or ds.mask_to_polygons(mask)
     if not polys:
         return None
-    return max(polys, key=lambda p: cv2.contourArea(p.astype(np.float32)))
+    if len(polys) == 1:
+        return polys[0]
+    from ultralytics.data.converter import merge_multi_segment
+    return np.concatenate(merge_multi_segment([p.astype(np.float32) for p in polys]), 0)
 
 
 def put_in_front(objects, mask, cls, shape):
