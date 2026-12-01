@@ -107,10 +107,12 @@ def poly_mask(poly, shape):
 class Sam:
     """SAM 2 점 프롬프트. 사진마다 set_image 한 번(약 0.1초, 첫 장만 준비 30초), 클릭마다 약 0.05초."""
 
-    def __init__(self, weights=SAM_WEIGHTS):
+    def __init__(self, weights=SAM_WEIGHTS, device=None):
         from ultralytics.models.sam import SAM2Predictor
-        self.p = SAM2Predictor(overrides=dict(conf=0.0, task="segment", mode="predict", imgsz=1024, model=weights,
-                                              save=False, verbose=False))
+        o = dict(conf=0.0, task="segment", mode="predict", imgsz=1024, model=weights, save=False, verbose=False)
+        if device is not None:
+            o["device"] = device
+        self.p = SAM2Predictor(overrides=o)
 
     def set_image(self, img):
         self.p.set_image(img)

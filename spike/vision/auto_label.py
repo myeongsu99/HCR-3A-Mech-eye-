@@ -29,9 +29,9 @@ def iou(a, b):
     return np.count_nonzero(a & b) / u if u else 0.0
 
 
-def prelabel(img, depth, yolo, sam, gate, conf=0.25):
+def prelabel(img, depth, yolo, sam, gate, conf=0.25, device=None):
     """→ [(종류, 테두리)] 위 물건부터, 보이는 부분만."""
-    r = yolo(img, conf=conf, retina_masks=True, verbose=False)[0]
+    r = yolo(img, conf=conf, retina_masks=True, verbose=False, **({"device": device} if device else {}))[0]
     if r.masks is None:
         return []
     sam.set_image(img)
@@ -57,10 +57,11 @@ def main():
     ap.add_argument("--model", default=os.path.join(HERE, "runs", "full_v3", "weights", "best.pt"))
     ap.add_argument("--site", default=os.path.join(REPO, "sites", "demo"))
     ap.add_argument("--sheet", help="미리보기 한 장(모든 사진 축소)")
+    ap.add_argument("--device", help="cpu 등(학습이 GPU를 쓰는 중일 때)")
     args = ap.parse_args()
     from trashsort import config
     from ultralytics import YOLO
-    yolo, sam = YOLO(args.model), pl.Sam()
+    yolo, sam = YOLO(args.model), pl.Sam(device=args.device)
     T_cam, _ = collect.site_view(args.site)
     ws = config.load_site(args.site, check_files=False).workspace
     names = sorted(os.path.basename(p)[:-4] for p in glob.glob(os.path.join(pl.RAW, "images", "*.png")))
@@ -70,7 +71,7 @@ def main():
         dp = os.path.join(pl.RAW, "depth", name + ".npz")
         depth = ds.load_depth(pl.RAW, name) if os.path.exists(dp) else None
         gate = collect.bin_floor_roi(img.shape[:2], K, T_cam, ws["source_bin"], float(ws["table"]["z"]), clear=-BIN_PAD)
-        objs = prelabel(img, depth, yolo, sam, gate)
+        objs = prelabel(img, depth, yolo, sam, gate, device=args.device)
         with open(os.path.join(pl.RAW, "labels", name + ".txt"), "w", encoding="utf-8") as f:
             f.write("".join(l + "\n" for l in pl.label_lines(objs, img.shape[1], img.shape[0])))
         print(f"{name}: {len(objs)}개 " + ", ".join(c for c, _ in objs))
