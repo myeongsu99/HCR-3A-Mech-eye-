@@ -32,7 +32,9 @@ class SimParityTests(unittest.TestCase):
         import gripper as ogr
         import grasp_view as ogv
         old = opp.PickCell(osim.FakeSession(), osim.FakeCamera(REPLAY), ogr.FakeGripper(0.0),
-                           opp.PickConfig(air=new.c.air, tip_offset=tuple(new.c.tip_offset)), opp.load_bins(), new.model_path,
+                           opp.PickConfig(air=new.c.air, tip_offset=tuple(new.c.tip_offset)),
+                           {k: opp.Bin(np.array(b.point, float), float(b.rz)) for k, b in new.bins.items()},  # 현장 통 위치
+                           new.model_path,
                            0.5, log=lambda *a: None)
         old_shot = old.shoot()
         old_steps, old_problems = old.plan(old_shot.grasps[0], old_shot.top)
