@@ -268,6 +268,28 @@ class PickCellTests(unittest.TestCase):
         depth, ids = tg.render_ids(boxes)
         return [gp.Detection("can", 0.9, ids == 0), gp.Detection("can", 0.9, ids == 1)], depth
 
+    def test_stray_mask_blobs_ignored(self):
+        """마스크가 통 바닥 구석으로 번져 떨어진 얼룩(12-01 새 집는 통의 페트병)은 물건이 아니다 → 가장 큰 덩어리만."""
+        depth, ids = tg.render_ids([tg.can_at()])
+        mask = ids == 0
+        mask[100:160, 100:160] = True                       # 물건과 떨어진 얼룩 두 개
+        mask[900:950, 1000:1080] = True
+        shot = self.cell([gp.Detection("can", 0.9, mask)], depth).shoot()
+        self.assertEqual(len(shot.grasps), 1)
+        np.testing.assert_allclose(shot.grasps[0].center[:2], tg.GRASP_C[:2], atol=2.0)
+
+    def test_detections_outside_pick_bin_ignored(self):
+        """홈 사진 끝에 걸린 옆 통 안의 물건은 검출해도 무시(잡기·못 잡은 물건·치움 확인 어디에도 안 넣음)."""
+        logs = []
+        c = self.cell(*self.scene())
+        c.log = lambda *a: logs.append(" ".join(map(str, a)))
+        c.source_bin = {"x": float(tg.GRASP_C[0]), "y": float(tg.GRASP_C[1]), "deg": 0.0, "w": 200.0, "l": 200.0,
+                        "h": 60.0}
+        shot = c.shoot()
+        self.assertEqual(len(shot.objects), 1)              # 150mm 옆의 캔은 통(반폭 100) 밖
+        self.assertTrue(any("집는 통 밖 1개" in m for m in logs), logs)
+        self.assertEqual(len(c.look().objects), 1)
+
     def test_objects_include_ungraspable(self):
         """검출은 됐지만 잡기 후보가 없는 물건(작은 마스크)도 objects에 들어가야 '치움'으로 오판하지 않는다."""
         shot = self.cell(*self.scene()).shoot()

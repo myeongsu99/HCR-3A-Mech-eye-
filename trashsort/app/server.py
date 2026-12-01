@@ -191,7 +191,8 @@ def build(args):
     cell.check_mode(virtual, gripper, virtual=virtual)
     out_dir = cfg.path("output")
     factory = lambda log: cell.PickCell(robot, cam, gripper, c, bins, cfg.home, mount, cfg.model, 0.5,  # noqa: E731
-                                        log=log, out_dir=out_dir, home_joint=cfg.home_joint, virtual=virtual)
+                                        log=log, out_dir=out_dir, home_joint=cfg.home_joint, virtual=virtual,
+                                        source_bin=cfg.workspace.get("source_bin"))
     rn = runner.Runner(factory, robot, source="가상" if sim else "실물", mount=mount, workspace=cfg.workspace)
     from ..setup import report
     warning = report.run_warning(cfg.folder)

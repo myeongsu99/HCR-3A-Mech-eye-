@@ -318,6 +318,19 @@ def _touches_edge(mask: np.ndarray) -> bool:
     return bool(mask[:EDGE].any() or mask[-EDGE:].any() or mask[:, :EDGE].any() or mask[:, -EDGE:].any())
 
 
+def keep_largest_part(dets: Sequence[Detection]) -> List[Detection]:
+    """마스크마다 가장 큰 덩어리만 남긴다. 통 바닥 구석·그림자로 번져 떨어진 얼룩(12-01 새 집는 통의 페트병)이
+    폭·중심 계산을 망치지 않게."""
+    import cv2
+    out = []
+    for d in dets:
+        n, lab, st, _ = cv2.connectedComponentsWithStats(d.mask.astype(np.uint8), connectivity=8)
+        if n > 2:
+            d = replace(d, mask=lab == 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA])))
+        out.append(d)
+    return out
+
+
 DUP_INSIDE = 0.5     # 마스크가 다른(더 큰) 마스크 안에 이만큼 넘게 들어 있으면 같은 물건을 한 번 더 찾은 것
 
 

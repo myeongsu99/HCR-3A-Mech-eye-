@@ -298,6 +298,7 @@ class Shot:
 
 
 REMOVED_RADIUS = 40.0
+SOURCE_MARGIN = 20.0        # 집는 통 테두리에 걸친 물건은 중심이 이만큼 밖이어도 통 안으로 침(mm)
 LOOK_TABLE_STEP = 40        # look(): 작업대 면을 점 40개에 하나로 맞춤(0.3초, 7개에 하나와 0.1mm 차이, 11-26 --sim)
 
 
@@ -313,12 +314,14 @@ class PickCell:
 
     def __init__(self, robot, camera, gripper, c: PickConfig, bins: Dict[str, Bin], home, mount, model_path: str,
                  conf: float, detect=None, camera_T=None, log=print, out_dir: Optional[str] = None,
-                 home_joint: Optional[List[float]] = None, virtual: bool = False):
+                 home_joint: Optional[List[float]] = None, virtual: bool = False,
+                 source_bin: Optional[dict] = None):
         self.robot, self.cam, self.gripper, self.c, self.bins = robot, camera, gripper, c, bins
         self.virtual = virtual                 # 가상 그리퍼 운전: 홈 사진마다 가상 장면(물건·점구름)을 만든다
         self.skip_xy: List = []                # 가상 모드에서 치운 자리(러너가 넣음)
         self.model_path, self.conf, self.log, self.out_dir = model_path, conf, log, out_dir
         self.detect = detect or vision.detect
+        self.source_bin = source_bin           # 집는 통(x y deg w l, 베이스 mm): 이 밖의 검출은 무시. None이면 거르지 않음
         self.mount = mount
         self.camera_T = camera_T or (lambda pos, ori, q6: vision.camera_T(pos, ori, q6, self.mount))
         self.home = (list(home[0]), list(home[1]))
@@ -367,10 +370,32 @@ class PickCell:
         except Exception as e:  # noqa: BLE001 — 진단용 저장이 운전을 막으면 안 됨
             self.log(f"  사진 저장 실패: {e}")
 
+    def _detect(self, img, T_cam, table, quiet: bool = False):
+        """검출 → 마스크마다 가장 큰 덩어리만 → 집는 통(source_bin) 밖 물건은 뺀다(홈 사진 끝에 걸린 옆 통 안 물건)."""
+        dets = gp.keep_largest_part(self.detect(img, self.model_path, self.conf))
+        sb = self.source_bin
+        if not sb:
+            return dets
+        a = math.radians(float(sb["deg"]))
+        u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+        hw, hl = float(sb["w"]) / 2 + SOURCE_MARGIN, float(sb["l"]) / 2 + SOURCE_MARGIN
+        kept = []
+        for d in dets:
+            if not d.mask.any():
+                continue
+            seed = gp.footprint_xy(d.mask, self.cam.K, T_cam, 0.0).mean(axis=0)
+            xy = gp.footprint_xy(d.mask, self.cam.K, T_cam, gp.table_z_at(table, *seed)).mean(axis=0)
+            off = xy - [float(sb["x"]), float(sb["y"])]
+            if abs(off @ u) <= hw and abs(off @ v) <= hl:
+                kept.append(d)
+        if len(kept) < len(dets) and not quiet:
+            self.log(f"  집는 통 밖 {len(dets) - len(kept)}개는 무시")
+        return kept
+
     def shoot(self) -> Shot:
         img, depth, T_cam, P, valid = self._capture()
         table = vision.fit_table(P[valid][::7])
-        dets = self.detect(img, self.model_path, self.conf)
+        dets = self._detect(img, T_cam, table)
         grasps, rejected = gp.plan(dets, depth, self.cam.K, T_cam, table, self.spec)
         kept = outside_bins(grasps, self.bins, self.c.bin_half + 5.0)
         if len(kept) < len(grasps):
@@ -410,7 +435,7 @@ class PickCell:
         """치웠는지 확인용 가벼운 촬영(약 1초): 검출과 물건 자리만, 잡기 계획(충돌 검사 약 10초)은 안 함. grasps는 빈 목록."""
         img, depth, T_cam, P, valid = self._capture()
         table = vision.fit_table(P[valid][::LOOK_TABLE_STEP])
-        dets = self.detect(img, self.model_path, self.conf)
+        dets = self._detect(img, T_cam, table, quiet=True)
         top, objects = self._objects(dets, T_cam, table, P, valid)
         return Shot(vision.draw_grasps(img, dets, [], [], self.cam.K, T_cam, self.spec), [], top, objects)
 

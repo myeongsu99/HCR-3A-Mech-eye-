@@ -20,9 +20,11 @@ def _model_path():
 class SimParityTests(unittest.TestCase):
     def test_sim_first_plan_matches_prototype(self):
         from trashsort.app import server
+        from trashsort.core import grasp_plan as gp
         runner, _ = server.build(server.parse_args(["--site", SITE, "--sim", REPLAY]))
         new = runner.cell
         new.out_dir = None                       # 현장 output/에 시험 사진을 남기지 않음
+        new.source_bin = None                    # 시험 사진은 예전 집는 통 자리에서 찍음(시제품엔 통 밖 거르기 없음)
         new_shot = new.shoot()
         new_steps, new_problems = new.plan(new_shot.grasps[0], new_shot.top)
 
@@ -35,7 +37,8 @@ class SimParityTests(unittest.TestCase):
                            opp.PickConfig(air=new.c.air, tip_offset=tuple(new.c.tip_offset)),
                            {k: opp.Bin(np.array(b.point, float), float(b.rz)) for k, b in new.bins.items()},  # 현장 통 위치
                            new.model_path,
-                           0.5, log=lambda *a: None)
+                           0.5, log=lambda *a: None,
+                           detect=lambda img, m, c: gp.keep_largest_part(ogv.detect(img, m, c)))  # 제품은 마스크 정리
         old_shot = old.shoot()
         old_steps, old_problems = old.plan(old_shot.grasps[0], old_shot.top)
 
@@ -43,7 +46,6 @@ class SimParityTests(unittest.TestCase):
         for a, b in zip(new_shot.grasps, old_shot.grasps):
             np.testing.assert_allclose(a.center, b.center, atol=0.01)
         self.assertEqual(new_problems, old_problems)
-        from trashsort.core import grasp_plan as gp
         self.assertEqual([s.label for s in new_steps], [s.label for s in old_steps])
         for sa, sb in zip(new_steps, old_steps):
             if sa.kind != "move":

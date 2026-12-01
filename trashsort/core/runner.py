@@ -24,7 +24,7 @@ from . import clearance, kin, motion, vision
 from ..drivers.gripper import GripperError
 from ..drivers.hcr3a_io import IoError
 
-WAIT_SEC = 2.0
+WAIT_SEC = 5.0
 MAX_TRIES = 3                               # 가상 그리퍼: 한 물건에 시도하는 수(처음 + 다시)
 MAX_ROUNDS = 2                              # 못 잡은 물건을 다시 시도하는 차례 수(처음 + 미룬 뒤 한 번)
 CLOUD_MAX = 20000                           # 화면에 보내는 점구름 점 수 한도
