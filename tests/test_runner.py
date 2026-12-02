@@ -294,7 +294,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(rn.Runner(lambda log: cell, s, source="가상").snapshot()["source"], "가상")
 
     def test_removal_wait_uses_quick_look(self):
-        """치웠는지 확인은 가벼운 촬영(look)으로 — 전체 촬영(shoot)은 잡기 계획까지 해서 약 15초."""
+        """치웠는지 확인은 가벼운 촬영(look)으로 — 전체 촬영(shoot)은 잡기 계획까지 해서 더 오래 걸림."""
         self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
         self.r.start()
         self.assertTrue(wait_for(lambda: "치워" in self.r.snapshot()["reason"]))
@@ -314,7 +314,7 @@ class RunnerTests(unittest.TestCase):
         self.assertIsNone(rn.Runner(lambda log: cell, s).snapshot()["camera"])     # 손눈 보정 없음 → 안 그림
 
     def test_reason_says_analysing_during_shot(self):
-        """시작 뒤 사진 분석(약 15초) 동안 이유 칸에 분석 중이라고 보인다."""
+        """시작 뒤 사진 분석 동안 이유 칸에 분석 중이라고 보인다."""
         self.r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
         slow = cell.shoot
         cell.shoot = lambda: (time.sleep(0.5), slow())[1]
@@ -717,3 +717,18 @@ class PlcSnapshotTests(unittest.TestCase):
 
     def test_no_lamps_no_plc(self):
         self.assertIsNone(self.make(SimpleNamespace(open=lambda w: None, close=lambda f: None)).snapshot()["plc"])
+
+
+class RemovalPollTests(unittest.TestCase):
+    """치웠는지 확인(빼 주세요 대기)은 REMOVAL_POLL_SEC마다 — 빈 통 다시 찍기 간격(wait_sec)보다 자주(빼면 바로 다음)."""
+    def test_removal_seen_without_waiting_full_interval(self):
+        from unittest import mock
+        s = sim.FakeSession(move_time=0.05)
+        cell = FakeCell([shot([("can", 300, -80)]), shot([])], {"can": (CYCLE, [])})
+        cell.session = s
+        r = rn.Runner(lambda log: cell, s, wait_sec=30.0)
+        self.addCleanup(lambda: (r.estop(), r.join(5.0)))
+        with mock.patch.object(rn, "REMOVAL_POLL_SEC", 0.05):
+            self.assertTrue(r.start()[0])
+            self.assertTrue(wait_for(lambda: any("치움 확인" in l for l in r.snapshot()["log"]), 5.0),
+                            r.snapshot()["log"])

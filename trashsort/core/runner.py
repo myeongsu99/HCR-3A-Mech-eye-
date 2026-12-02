@@ -25,6 +25,7 @@ from ..drivers.gripper import GripperError
 from ..drivers.hcr3a_io import IoError
 
 WAIT_SEC = 5.0
+REMOVAL_POLL_SEC = 2.0                      # "빼 주세요" 대기: 이 간격으로 가볍게 찍어 확인(빼면 바로 다음 물건)
 MAX_TRIES = 3                               # 가상 그리퍼: 한 물건에 시도하는 수(처음 + 다시)
 MAX_ROUNDS = 2                              # 못 잡은 물건을 다시 시도하는 차례 수(처음 + 미룬 뒤 한 번)
 CLOUD_MAX = 20000                           # 화면에 보내는 점구름 점 수 한도
@@ -299,7 +300,7 @@ class Runner:
     def _run_loop(self) -> None:
         while True:
             self._check()
-            self._wset("실행", "홈 사진 찍고 분석 중(약 15초)")
+            self._wset("실행", "홈 사진 찍고 분석 중(약 6초)")
             if self._virtual():
                 self.cell.skip_xy = list(self._gone)
             shot = self.cell.shoot()
@@ -535,7 +536,7 @@ class Runner:
         self._wset("대기", f"가상 잡기 끝 — 실물 {name}을 집는 통에서 빼 주세요" if self._virtual()
                    else f"{name}을 치워 주세요(공중 연습)")
         while True:
-            self._sleep(self.wait_sec)
+            self._sleep(min(self.wait_sec, REMOVAL_POLL_SEC))
             shot = self.cell.look()                 # 가벼운 촬영(잡기 계획 없음): 확인 한 번 약 3초
             self._put_image("home", shot.view)
             at = np.asarray(g.center, float) if nudged_from is None else np.array([*nudged_from[:2], g.center[2]])
