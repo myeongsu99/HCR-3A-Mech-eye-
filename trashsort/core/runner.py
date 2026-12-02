@@ -377,6 +377,8 @@ class Runner:
                     if s.kind == "open":
                         g_.open(s.arg)
                     else:
+                        if getattr(g_, "virtual", False):     # 끼워 잡기면 옆 물건을 미는 것은 판정에서 허용
+                            g_.allow_push = getattr(p["g"], "state", "") == "wedge"
                         g_.close(s.arg)
                     if hasattr(g_, "state") and g_.state() is not None:   # 램프로 확인하는 그리퍼: 확인됐으면 여기까지 옴
                         self.log(f"그리퍼 {'열림' if s.kind == 'open' else '닫힘'} 확인")
@@ -503,7 +505,11 @@ class Runner:
 
     def _log_virtual(self, g_, kind: str) -> None:
         if kind == "close" and g_.last is not None:
-            self.log("가상 잡기 성공" if g_.last.ok else f"가상 잡기 실패: {g_.last.reason}")
+            if g_.last.ok:
+                extra = g_.last.reason[len("성공"):] if g_.last.reason.startswith("성공") else ""
+                self.log("가상 잡기 성공" + extra)
+            else:
+                self.log(f"가상 잡기 실패: {g_.last.reason}")
         elif kind == "open" and g_.placed is not None:
             cls, where = g_.placed
             name = NAMES.get(cls, cls)

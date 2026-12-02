@@ -451,10 +451,8 @@ class PickCell:
         for d in dets:
             if not d.mask.any():
                 continue
-            seed = gp.footprint_xy(d.mask, self.cam.K, T_cam, 0.0).mean(axis=0)
-            tz = gp.rest_z(P[..., 2][d.mask & valid], gp.table_z_at(table, *seed), d.cls)
-            r = gp.SHAPES[d.cls].radius if d.cls in gp.SHAPES else 0.0
-            objects.append((d.cls, gp.footprint_xy(d.mask, self.cam.K, T_cam, tz + r).mean(axis=0)))
+            foot, _, _ = gp.object_rest(d.mask, P, self.cam.K, T_cam, table, d.cls)
+            objects.append((d.cls, foot.mean(axis=0)))
         return (float(max(tops)) if tops else -math.inf), objects
 
     def look(self) -> Shot:

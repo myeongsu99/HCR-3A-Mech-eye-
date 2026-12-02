@@ -20,7 +20,7 @@ from ..core.runner import _GuardedRobot, _Stopped
 from ..core import cell
 from . import board, checks, handeye, jog, report, state, teach
 
-SPEED_MAX = 0.25
+SPEED_MAX = 0.40
 CAMERA_MESH = "nano-gl"
 
 

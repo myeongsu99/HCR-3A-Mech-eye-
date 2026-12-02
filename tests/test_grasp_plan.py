@@ -16,7 +16,7 @@ class SingleTests(unittest.TestCase):
         self.assertEqual(len(grasps), 1, rejected)
         g = grasps[0]
         np.testing.assert_allclose(g.center[:2], C[:2], atol=2.0)
-        self.assertAlmostEqual(g.center[2], TABLE_Z + R, delta=0.5)
+        self.assertAlmostEqual(g.center[2], TABLE_Z + R, delta=1.5)      # 잰 반지름(상자 모서리 원근으로 ~1mm 넓게 보임)
         self.assertLess(abs(g.yaw - 90.0), 3.0)                    # 캔이 x로 길다 → y 방향으로 닫음
         self.assertEqual(g.state, "clear")
         self.assertLess(abs(g.open_w - (2 * R + 2 * 5)), 4.0)
@@ -66,10 +66,42 @@ class StackTests(unittest.TestCase):
     def test_can_lying_on_floor_stays_at_floor_height(self):
         grasps, rejected = run([(GRASP_C[0], GRASP_C[1], 120.0, 2 * R, 2 * R)], ["can"])
         self.assertEqual(len(grasps), 1, rejected)
-        self.assertAlmostEqual(grasps[0].center[2], TABLE_Z + R, delta=0.5)
+        self.assertAlmostEqual(grasps[0].center[2], TABLE_Z + R, delta=1.5)   # 상자 윗모서리가 원근으로 넓게 보임
 
 
 RB = gp.SHAPES["plastic_bottle"].radius
+
+
+class BodyTests(unittest.TestCase):
+    """그리퍼 몸통(손바닥 위, 물건 긴 방향 ±25mm)도 다른 물체에 닿으면 안 됨 — 손가락 자리만 보면 높이 쌓인 옆 물건에 몸통이 부딪힘."""
+    def test_tall_neighbour_under_body_not_chosen(self):
+        pole = (GRASP_C[0] + 20.0, GRASP_C[1] + 40.0, 6.0, 6.0, 100.0)    # 손가락 자리 밖, 몸통 자리 안의 높은 기둥
+        grasps, rejected = run([can_at(), pole], ["can", None])
+        spec = gp.GripperSpec()
+        for g in [c for c in grasps for c in [c] + c.alts]:
+            if g.tilt:
+                continue
+            t = np.radians(g.yaw)
+            close, along = np.array([np.cos(t), np.sin(t)]), np.array([-np.sin(t), np.cos(t)])
+            rel = np.array(pole[:2]) - g.center[:2]
+            under = abs(rel @ along) <= spec.body_width / 2 + 3 and abs(rel @ close) <= g.open_w / 2 + spec.finger_thick + 3
+            self.assertFalse(under, (g.axis_off, g.ang_off))
+
+
+class SlimCanTests(unittest.TestCase):
+    """가는 캔(지름 53): 잡는 높이 = 바닥 + 잰 반지름(26.5). 보통 캔 반지름(32.5)으로 치면 손가락이 가장 넓은 선 위에서 닫힘."""
+    def test_slim_can_grasp_height_from_measured_radius(self):
+        grasps, rejected = run([can_at(ly=53.0, h=26.5)], ["can"])
+        self.assertEqual(len(grasps), 1, rejected)
+        self.assertAlmostEqual(grasps[0].center[2], TABLE_Z + 26.5, delta=1.5)
+
+    def test_measured_radius_clamped(self):
+        xy = np.column_stack([np.repeat(np.linspace(-60, 60, 61), 41), np.tile(np.linspace(-45, 45, 41), 61)])
+        self.assertEqual(gp.measured_radius(xy, "can"), gp.R_RANGE["can"][1])
+        self.assertEqual(gp.measured_radius(xy, "paper_cup"), gp.SHAPES["paper_cup"].radius)
+
+    def test_stacked_slim_can_rest_uses_measured_diameter(self):
+        self.assertAlmostEqual(gp.rest_z(np.full(100, 113.0), 0.0, "can", radius=26.5), 60.0)
 
 
 class EdgeTests(unittest.TestCase):

@@ -3,7 +3,7 @@
  "robot": {
   "driver": "hcr3a",
   "host": "192.168.10.100",
-  "speed": 0.25,
+  "speed": 0.4,
   "sdk_path": "C:/Users/135/Documents/GitHub/method.system_programming-hcr3a/hcr3a_remote"
  },
  "camera": {

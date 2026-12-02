@@ -655,3 +655,30 @@ class NudgeRunnerTests(unittest.TestCase):
         time.sleep(1.0)
         self.assertEqual(self.logs().count("떼어 놓음"), 1, self.logs())
         self.assertNotEqual(r.snapshot()["state"], "일시정지")
+
+
+class WedgeRunnerTests(unittest.TestCase):
+    """끼워 잡기 후보: 가상 판정도 옆 물건을 밀며 들어가는 것을 허용(벽은 그대로 실패)."""
+    tearDown, make, logs = RetryRunnerTests.tearDown, RetryRunnerTests.make, RetryRunnerTests.logs
+
+    def wedge_scene(self, state):
+        a = np.radians(VRZ)
+        side = np.array([np.cos(a), np.sin(a)]) * (75.0 / 2 + 3.0)          # +닫는 방향 손가락 자리
+        g = np.linspace(-5, 5, 20)
+        al = np.array([-np.sin(a), np.cos(a)])
+        pts = [[300 + side[0] + al[0] * d, -80 + side[1] + al[1] * d, 47.5] for d in g]
+        cand = _cand(300, -80)
+        cand.state = state
+        r, s, cell = self.make([cand], [(300, -80), (300 + 2.5 * side[0], -80 + 2.5 * side[1])], points=pts)
+        cell.shots[0].scene.owner[:] = 1                                     # 점 = 옆 캔
+        return r
+
+    def test_wedge_grasp_pushes_neighbour_and_succeeds(self):
+        r = self.wedge_scene("wedge")
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "가상 잡기 성공 — 캔을 밀며 끼워 잡음" in self.logs()), self.logs())
+
+    def test_clear_grasp_touching_neighbour_still_fails(self):
+        r = self.wedge_scene("clear")
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "가상 잡기 실패: 손가락이 캔에 닿음" in self.logs()), self.logs())

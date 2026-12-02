@@ -49,6 +49,7 @@ CUT_END = 0.3            # 사진 끝에 닿은 화소가 모두 긴 축 한쪽 
 CUT_CLEAR = 30.0         # 잡는 곳은 잘린 끝(안 보이는 곳)에서 이만큼 떨어져야(손가락 반폭 + 못 본 곳 여유)
 WALL_THICK = 20.0        # 집는 통 벽: 안쪽 바닥 끝(설정에서 찍은 모서리)에서 바깥으로 이 두께까지 장애물(벽 기울기 + 두께)
 WALL_STEP = (4.0, 5.0, 6.0)   # 벽 점 간격: 벽 따라, 두께 방향(손가락 두께 6보다 작게), 높이
+R_RANGE = {"can": (26.5, 33.5), "plastic_bottle": (29.0, 33.5)}   # 사진에서 잰 반지름 범위(mm)
 STACK_MIN = 10.0         # 받침이 작업대보다 이만큼 넘게 높아야 쌓인 것으로 침(뎁스 잡음)
 TOP_PCT = 90             # 물건 윗면 = 마스크 점 높이의 이 백분위(튀는 점에 강하게)
 MIN_TOP_PX = 50          # 뎁스 있는 마스크 화소가 이보다 적으면(투명 병 등) 작업대에 누운 것으로 침
@@ -122,13 +123,40 @@ def wall_points(source_bin, table_z: float) -> np.ndarray:
     return np.concatenate(out)
 
 
-def rest_z(zs: np.ndarray, table_z: float, cls: str) -> float:
-    """물건이 놓인 받침 높이: 작업대, 또는 다른 물건 위에 쌓였으면 (뎁스로 본 윗면 − 누운 높이). zs = 마스크 점 베이스 z."""
+def measured_radius(xy: np.ndarray, cls: str) -> float:
+    """눕힌 원통 반지름 = 발자국(xy)의 긴 축에 직각인 폭/2, R_RANGE 안으로(가는 캔 53 ~ 보통 캔·병 67).
+    R_RANGE에 없는 종류(종이컵: 모양이 고정)는 SHAPES 반지름."""
+    if cls not in R_RANGE or len(xy) < 3:
+        return SHAPES[cls].radius if cls in SHAPES else 30.0
+    _, b = _axes(xy)
+    t = xy @ b
+    lo, hi = np.percentile(t, [2, 98])                 # 튀는 화소에 강하게, 고른 분포면 범위의 96%
+    lo_r, hi_r = R_RANGE[cls]
+    return float(min(max((hi - lo) / 0.96 / 2.0, lo_r), hi_r))
+
+
+def rest_z(zs: np.ndarray, table_z: float, cls: str, radius: Optional[float] = None) -> float:
+    """물건이 놓인 받침 높이: 작업대, 또는 다른 물건 위에 쌓였으면 (뎁스로 본 윗면 − 누운 높이). zs = 마스크 점 베이스 z.
+    radius(잰 반지름)가 있으면 누운 높이 = 지름(캔·병), 없으면 종류의 lying_h."""
     zs = zs[np.isfinite(zs)]
     if len(zs) < MIN_TOP_PX or cls not in SHAPES:
         return table_z
-    base = float(np.percentile(zs, TOP_PCT)) - SHAPES[cls].lying_h
+    lying = 2.0 * radius if radius is not None and cls in R_RANGE else SHAPES[cls].lying_h
+    base = float(np.percentile(zs, TOP_PCT)) - lying
     return base if base > table_z + STACK_MIN else table_z
+
+
+def object_rest(mask: np.ndarray, P: np.ndarray, K: np.ndarray, T_cam: np.ndarray, table, cls: str):
+    """마스크 하나 → (발자국 xy (N, 2), 받침 높이, 잰 반지름). 발자국은 물건 가운데 높이(받침 + 반지름)에 투영.
+    잡기 계획·가상 물건·물건 자리가 같은 값을 쓴다."""
+    tz0 = table_z_at(table, *footprint_xy(mask, K, T_cam, 0.0).mean(axis=0))
+    r0 = SHAPES[cls].radius if cls in SHAPES else 30.0
+    foot = footprint_xy(mask, K, T_cam, tz0 + r0)
+    r = measured_radius(foot, cls)
+    tz = rest_z(P[mask][:, 2], tz0, cls, radius=r)
+    if tz != tz0 or r != r0:
+        foot = footprint_xy(mask, K, T_cam, tz + r)
+    return foot, tz, r
 
 
 def table_z_at(table, x, y) -> float:
@@ -194,8 +222,8 @@ def width_trend(xy: np.ndarray, a: np.ndarray, b: np.ndarray, a0: float, a1: flo
 
 
 def analytic_candidates(det: int, cls: str, xy: np.ndarray, table_z: float, spec: GripperSpec,
-                        conf: float = 1.0, cut: int = 0) -> List[Grasp]:
-    """cut: 사진 끝에 잘린 긴 축 끝(+1 = a1 쪽, −1 = a0 쪽, 0 = 다 보임)."""
+                        conf: float = 1.0, cut: int = 0, radius: Optional[float] = None) -> List[Grasp]:
+    """cut: 사진 끝에 잘린 긴 축 끝(+1 = a1 쪽, −1 = a0 쪽, 0 = 다 보임). radius: 잰 반지름(없으면 종류 기본)."""
     shape = SHAPES[cls]
     a, b = _axes(xy)
     pa, pb = xy @ a, xy @ b
@@ -214,7 +242,7 @@ def analytic_candidates(det: int, cls: str, xy: np.ndarray, table_z: float, spec
     else:
         s = a0 + shape.grasp_frac * length
     trend = width_trend(xy, a, b, a0, a1, (b0 + b1) / 2, slope)
-    z = table_z + shape.radius
+    z = table_z + (radius if radius is not None else shape.radius)
     out = []
     for off in OFFSETS:
         p_axis = s + off
@@ -321,6 +349,10 @@ def check(g: Grasp, pts: np.ndarray, owner: np.ndarray, footprints: Dict[int, np
     c = np.array([math.cos(t), math.sin(t)])
     tip_z = max(table_z + 3.0, g.center[2] - TIP_BELOW)
     high = pts[:, 2] > tip_z + OBST_TOL
+    body = (pts[:, 2] > tip_z + spec.finger_len) & (owner != g.det) & _box_select(
+        pts[:, :2], g.center[:2], c, g.open_w / 2 + spec.finger_thick, spec.body_width / 2)
+    if np.any(body):                         # 손바닥(손가락 끝 + 손가락 길이) 위 몸통 자리에 높은 물체
+        return replace(g, reason="몸통 자리에 벽/물체")
     sides = []
     for side in (1.0, -1.0):
         s = c * side
@@ -430,17 +462,14 @@ def plan(dets: Sequence[Detection], depth: np.ndarray, K: np.ndarray, T_cam: np.
         pts = np.concatenate([pts, np.asarray(walls, float)])
         owner = np.concatenate([owner, np.full(len(walls), -1, owner.dtype)])
 
-    footprints, centers_z, rejected, grasps = {}, {}, [], []
+    footprints, centers_z, radii, rejected, grasps = {}, {}, {}, [], []
     for i, d in enumerate(dets):
         if d.cls not in SHAPES:
             continue
         v, u = np.nonzero(d.mask)
         if len(u) == 0:
             continue
-        tz = table_z_at(table, *footprint_xy(d.mask, K, T_cam, 0.0).mean(axis=0))
-        tz = rest_z(P_full[d.mask][:, 2], tz, d.cls)      # 쌓였으면 아래 물건 윗면이 받침
-        footprints[i] = footprint_xy(d.mask, K, T_cam, tz + SHAPES[d.cls].radius)
-        centers_z[i] = tz
+        footprints[i], centers_z[i], radii[i] = object_rest(d.mask, P_full, K, T_cam, table, d.cls)   # 쌓였으면 아래 물건 위
     for i, d in enumerate(dets):
         if i not in footprints:
             rejected.append((i, f"모르는 종류 {d.cls}"))
@@ -456,8 +485,7 @@ def plan(dets: Sequence[Detection], depth: np.ndarray, K: np.ndarray, T_cam: np.
         near = (pts[:, 2] > centers_z[i] + 3.0) & (
             np.linalg.norm(pts[:, :2] - footprints[i].mean(axis=0), axis=1) < LOCAL_R)
         graded = [g if g.reason else check(g, pts[near], owner[near], footprints, spec, centers_z[i])
-                  for g in (gen(i, d.cls, footprints[i], centers_z[i], spec, d.conf, cut=cut) if cut
-                            else gen(i, d.cls, footprints[i], centers_z[i], spec, d.conf))]
+                  for g in gen(i, d.cls, footprints[i], centers_z[i], spec, d.conf, cut=cut, radius=radii[i])]
         ok = [g for g in graded if g.state]
         if ok:
             ranked = sorted(ok, key=lambda g: -g.score)

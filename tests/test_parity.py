@@ -44,7 +44,10 @@ class SimParityTests(unittest.TestCase):
         new.robot = SimRobot(HCR3A_MODEL, joint=list(st.joint))
         new.home = (list(old.home[0]), list(old.home[1]))
         new.home_T = hm.pose_to_T(*new.home)
-        new_shot = new.shoot()
+        from unittest import mock
+        fixed_r = lambda xy, cls: gp.SHAPES[cls].radius if cls in gp.SHAPES else 30.0   # noqa: E731
+        with mock.patch.object(gp, "measured_radius", fixed_r):    # 시제품은 종류별 고정 반지름(제품은 사진에서 잼)
+            new_shot = new.shoot()
         new_steps, new_problems = new.plan(new_shot.grasps[0], new_shot.top)
         old_shot = old.shoot()
         old_steps, old_problems = old.plan(old_shot.grasps[0], old_shot.top)

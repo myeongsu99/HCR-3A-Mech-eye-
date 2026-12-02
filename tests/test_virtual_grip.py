@@ -33,8 +33,8 @@ def T_at(x, y, tip_z, rz=90.0):
     return cell.tool_T([x, y, tip_z], rz, rz, 0.0, C)
 
 
-def judge_at(x, y, tip_z=27.5, open_w=75.0, scene=None):
-    return vg.judge_grasp(T_at(x, y, tip_z), open_w, scene or scene_can(), SPEC, C)
+def judge_at(x, y, tip_z=27.5, open_w=75.0, scene=None, allow_push=False):
+    return vg.judge_grasp(T_at(x, y, tip_z), open_w, scene or scene_can(), SPEC, C, allow_push=allow_push)
 
 
 class JudgeTests(unittest.TestCase):
@@ -75,6 +75,16 @@ class JudgeTests(unittest.TestCase):
     def test_finger_hits_neighbour(self):
         self.assertEqual(judge_at(300, -80, scene=self._points_in_finger(1)).reason, "손가락이 종이컵에 닿음")
 
+    def test_wedge_grasp_may_push_loose_neighbour(self):
+        """끼워 잡기(잡기 계획이 옆 물건을 밀며 들어간다고 판단): 손가락이 굴러다니는 옆 물건에 닿는 것은 성공."""
+        j = judge_at(300, -80, scene=self._points_in_finger(1), allow_push=True)
+        self.assertTrue(j.ok, j.reason)
+        self.assertEqual(j.reason, "성공 — 종이컵을 밀며 끼워 잡음")
+
+    def test_wedge_grasp_still_fails_on_wall(self):
+        self.assertEqual(judge_at(300, -80, scene=self._points_in_finger(-1), allow_push=True).reason,
+                         "손가락이 통 벽에 닿음")
+
     def test_finger_hits_bin_wall(self):
         self.assertEqual(judge_at(300, -80, scene=self._points_in_finger(-1)).reason, "손가락이 통 벽에 닿음")
 
@@ -105,14 +115,14 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(judge_at(300, -80, tip_z=1.0).reason, "손가락이 작업대에 닿음")
 
 
-def synthetic_view(cls="can", length=120.0, deg=20.0, depth_ok=True, lift=0.0):
+def synthetic_view(cls="can", length=120.0, deg=20.0, depth_ok=True, lift=0.0, radius=None):
     """위에서 수직으로 보는 카메라(높이 500) + 긴 직사각형 마스크 하나."""
     K = np.array([[600.0, 0, 320], [0, 600.0, 240], [0, 0, 1]])
     T_cam = np.eye(4)
     T_cam[:3, :3] = [[1, 0, 0], [0, -1, 0], [0, 0, -1]]     # 카메라 z = 베이스 −z
     T_cam[:3, 3] = [300, -80, 500]
     h, w = 480, 640
-    r = gp.SHAPES[cls].radius
+    r = radius or gp.SHAPES[cls].radius
     v, u = np.mgrid[0:h, 0:w]
     zc = 500 - r - lift                                      # 물건 가운데 높이까지 거리(lift: 다른 물건 위에 쌓인 높이)
     x = (u - 320) * zc / 600.0
@@ -145,6 +155,16 @@ class SceneTests(unittest.TestCase):
         self.assertAlmostEqual(o.T[2, 3], 32.5, delta=1.0)
         self.assertGreater(len(sc.points), 0)
         self.assertTrue((sc.owner == 0).any())
+
+    def test_radius_measured_from_mask(self):
+        """가는 캔(지름 53): 가상 물건 굵기도 사진에서 잰 값(잡기 계획과 같은 폭으로 판정)."""
+        o = vg.build_scene(*synthetic_view(radius=26.5)).objects[0]
+        self.assertAlmostEqual(o.r, 26.5, delta=1.5)
+        self.assertEqual(o.r, o.r2)
+
+    def test_radius_clamped_to_class_range(self):
+        o = vg.build_scene(*synthetic_view(radius=45.0)).objects[0]       # 마스크가 번져 굵게 보여도
+        self.assertLessEqual(o.r, vg.R_RANGE["can"][1])
 
     def test_stacked_object_sits_at_measured_height(self):
         """다른 물건 위에 누운 캔: 가상 물건도 뎁스로 본 높이에(바닥에 두면 아래 물건과 겹쳐 '닿음'이 남)."""
@@ -207,6 +227,12 @@ class StubRobot:
         return SimpleNamespace(position=pos, orientation=ori, joint=[0.0] * 6)
 
 
+class TestPush:
+    @staticmethod
+    def scene():
+        return JudgeTests()._points_in_finger(1)
+
+
 class VirtualGripperTests(unittest.TestCase):
     BINS = {"can": cell.Bin(np.array([240.0, -360.0, 135.0]), -110.65)}
 
@@ -250,6 +276,14 @@ class VirtualGripperTests(unittest.TestCase):
         self.assertEqual(io.do()[:2], [0, 1])
         self.assertEqual((g.tries, g.held, g.width), (0, None, 0.0))
         self.assertIsNone(g.last)
+
+    def test_close_uses_allow_push(self):
+        g = self.make()
+        g.scene = TestPush.scene()
+        g.allow_push = True
+        g.open(75.0)
+        g.close("strong")
+        self.assertTrue(g.last.ok, g.last.reason)
 
     def test_shift_moves_table_object(self):
         g = self.make()

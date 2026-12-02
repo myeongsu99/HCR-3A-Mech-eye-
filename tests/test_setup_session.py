@@ -81,8 +81,8 @@ class ConnectTests(SessionBase):
 
     def test_connect_rejects_fast_speed(self):
         a = self.connect_args()
-        a["robot"]["speed"] = 0.3
-        self.assertEqual(self.s.command("connect", a), (False, "속도 배율은 0.25 이하"))
+        a["robot"]["speed"] = 0.45
+        self.assertEqual(self.s.command("connect", a), (False, "속도 배율은 0.4 이하"))
         self.assertNotIn("robot", {k: v for k, v in self.site_json().items() if v})
         self.assertEqual(self.robots, [])
 

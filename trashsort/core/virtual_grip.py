@@ -19,6 +19,7 @@ HIT_POINTS = 5          # 손가락·몸통 안에 이보다 많은 점이 있�
 TILT_MIN = 5.0          # 손가락 방향이 수직에서 이보다 기울면 기울여 잡기
 TILT_HEIGHT_TOL = 6.0   # 기울여 잡기: 손가락 끝(닫는 선)이 물건 가운데 높이에서 이만큼 안
 FLOOR_GAP = 3.0         # 손가락 끝이 작업대 + 이만큼보다 아래면 닿음
+R_RANGE = gp.R_RANGE    # 사진에서 잰 반지름 범위(가는 캔 53 ~ 보통 캔·병 67)
 CUP_R = (25.0, 36.5)    # 종이컵 좁은 쪽·넓은 쪽 반지름(아랫지름 50, 윗지름 73)
 MIN_DEPTH_PX = 50       # 뎁스 있는 마스크 화소가 이보다 적으면 가상 물건을 만들지 않음
 SKIP_R = 40.0           # 치운 자리(가상 모드)에서 이 거리 안의 검출은 만들지 않음
@@ -62,13 +63,10 @@ class Judgement:
 
 def _object_from(det, P, valid, K, T_cam, table) -> Optional[VObject]:
     m = det.mask & valid
-    if np.count_nonzero(m) < MIN_DEPTH_PX:
+    if np.count_nonzero(m) < MIN_DEPTH_PX or not det.mask.any():
         return None
-    seed = gp.footprint_xy(m, K, T_cam, 0.0).mean(axis=0)
-    tz = gp.rest_z(P[m][:, 2], gp.table_z_at(table, *seed), det.cls)   # 쌓였으면 아래 물건 위
+    foot, tz, r = gp.object_rest(det.mask, P, K, T_cam, table, det.cls)   # 잡기 계획과 같은 받침·반지름
     cup = det.cls == "paper_cup"
-    r = gp.SHAPES[det.cls].radius if det.cls in gp.SHAPES else 30.0
-    foot = gp.footprint_xy(m, K, T_cam, tz + r)
     ctr = foot.mean(axis=0)
     w, v = np.linalg.eigh(np.cov((foot - ctr).T))
     axis = v[:, int(np.argmax(w))]
@@ -138,8 +136,11 @@ def _inside(pts_f: np.ndarray, ctr: np.ndarray, half: np.ndarray) -> np.ndarray:
     return np.all(np.abs(pts_f - ctr) <= half, axis=1)
 
 
-def judge_grasp(T_flange: np.ndarray, open_w: float, scene: Scene, spec: gp.GripperSpec, c) -> Judgement:
-    """닫기 순간의 실제 플랜지 자세로 잡기 판정(설계: 대상 → 벌림 → 잡는 위치 → 충돌)."""
+def judge_grasp(T_flange: np.ndarray, open_w: float, scene: Scene, spec: gp.GripperSpec, c,
+                allow_push: bool = False) -> Judgement:
+    """닫기 순간의 실제 플랜지 자세로 잡기 판정(설계: 대상 → 벌림 → 잡는 위치 → 충돌).
+    allow_push: 끼워 잡기(잡기 계획이 옆 물건을 밀며 들어간다고 판단) — 손가락이 작업대 위 다른 물건에 닿는 것은 허용
+    (통 벽·몸통 충돌은 그대로 실패)."""
     R, t = T_flange[:3, :3], T_flange[:3, 3]
     tip = T_flange @ np.array([c.tip_offset[0], c.tip_offset[1], c.tool_len, 1.0])
     tip = tip[:3]
@@ -194,13 +195,22 @@ def judge_grasp(T_flange: np.ndarray, open_w: float, scene: Scene, spec: gp.Grip
         own = scene.owner[mask]
         pf = (pts - t) @ R                              # 플랜지 좌표
         fingers, body = _boxes(open_w, spec, c)
+        loose = np.array([k >= 0 and scene.objects[k].state == "table" for k in own], bool) if len(own) else             np.zeros(0, bool)
+        pushed = set()
         for part, (ctr, half) in [("손가락이", f) for f in fingers] + [("그리퍼 몸통이", body)]:
             hit = _inside(pf, ctr, half)
+            if allow_push and part == "손가락이":
+                if np.count_nonzero(hit & loose) > HIT_POINTS:
+                    pushed |= set(int(k) for k in np.unique(own[hit & loose]))
+                hit = hit & ~loose
             if np.count_nonzero(hit) > HIT_POINTS:
                 ids, counts = np.unique(own[hit], return_counts=True)
                 k = int(ids[int(np.argmax(counts))])
                 name = NAMES.get(scene.objects[k].cls, scene.objects[k].cls) if k >= 0 else "통 벽"
                 return Judgement(False, f"{part} {name}에 닿음", best, tip)
+        if pushed:
+            names = "·".join(sorted({NAMES.get(scene.objects[k].cls, scene.objects[k].cls) for k in pushed}))
+            return Judgement(True, f"성공 — {names}을 밀며 끼워 잡음", best, tip)
     return Judgement(True, "성공", best, tip)
 
 
@@ -242,6 +252,7 @@ class VirtualGripper:
         self.placed: Optional[tuple] = None        # 마지막 놓기에서 내려놓은 물건 (cls, state), 없으면 None
         self.tries = 0
         self.ok = 0
+        self.allow_push = False                    # 이번 잡기가 끼워 잡기(옆 물건을 밀며 들어감)면 러너가 켠다
 
     @property
     def held(self) -> Optional[int]:
@@ -291,7 +302,7 @@ class VirtualGripper:
         if self.scene is None:
             return result
         T = self._flange_T()
-        j = judge_grasp(T, self.width, self.scene, self.spec, self.c)
+        j = judge_grasp(T, self.width, self.scene, self.spec, self.c, allow_push=self.allow_push)
         self.tries += 1
         self.last = j
         if j.ok:
