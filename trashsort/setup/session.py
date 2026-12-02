@@ -616,7 +616,7 @@ class SetupSession:
             self._put_image("verify_a", img)
             with self._lock:
                 self._verify["summary"] = counts
-        return self._launch(run, "확인 a: 홈 사진 분석 중(약 15초)")
+        return self._launch(run, "확인 a: 홈 사진 분석 중(약 6초, 처음 한 번은 약 20초)")
 
     def _cmd_verify_a(self, args):
         if self._need("verify"):
