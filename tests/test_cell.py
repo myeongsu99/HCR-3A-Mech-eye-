@@ -319,6 +319,25 @@ class PickCellTests(unittest.TestCase):
         self.assertIsNotNone(seen.get("walls"))
         self.assertGreater(len(seen["walls"]), 1000)
 
+    def test_tiny_tall_depth_specks_dropped_before_planning(self):
+        """12-02 실물: 캔 뚜껑 반사로 2×2mm 정도의 점이 222mm 높이에 찍혀 실물 여유 검사·손가락 검사를 막음.
+        모든 물건보다 높고 아주 작은 덩어리(< 100mm²)는 뎁스 잡티 → 버린다. 큰 높은 물체는 그대로."""
+        from unittest import mock
+        dets, depth = self.scene()
+        depth = depth.copy()
+        depth[500:508, 600:608] = 250.0                     # 작은 반사 잡티(카메라 가까이 = 아주 높음)
+        depth[100:300, 100:300] = 250.0                     # 큰 높은 물체(사진 구석, 손가락 자리 밖)
+        c = self.cell(dets, depth)
+        seen = {}
+        real = gp.plan
+        def spy(dets_, d, *a, **kw):
+            seen["d"] = d
+            return real(dets_, d, *a, **kw)
+        with mock.patch.object(gp, "plan", side_effect=spy):
+            c.shoot()
+        self.assertTrue(np.all(np.isnan(seen["d"][500:508, 600:608])))
+        self.assertTrue(np.all(np.isfinite(seen["d"][100:300, 100:300])))
+
     def test_objects_include_ungraspable(self):
         """검출은 됐지만 잡기 후보가 없는 물건(작은 마스크)도 objects에 들어가야 '치움'으로 오판하지 않는다."""
         shot = self.cell(*self.scene()).shoot()

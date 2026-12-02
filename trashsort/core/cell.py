@@ -321,6 +321,7 @@ class Shot:
 
 
 REMOVED_RADIUS = 40.0
+SPECK_ABOVE = 20.0         # 물건 윗면보다 이만큼 넘게 높은 작은 점 덩어리만 잡티로 봄
 MARK_R = 110              # "빼 주세요" 표시 원 반지름(화소)
 REMOVED_DZ = 25.0          # 같은 물건으로 보는 가운데 높이 차(쌓인 두 물건은 지름 50mm 넘게 차이)
 SOURCE_MARGIN = 20.0        # 집는 통 테두리에 걸친 물건은 중심이 이만큼 밖이어도 통 안으로 침(mm)
@@ -429,6 +430,8 @@ class PickCell:
         img, depth, T_cam, P, valid = self._capture()
         table = vision.fit_table(P[valid][::7])
         dets = self._detect(img, T_cam, table)
+        raw_depth = depth                                  # 저장은 찍은 그대로(다시 돌리면 같은 거르기)
+        depth, P, valid = self._drop_specks(depth, P, valid, dets, table)
         sb = self.source_bin
         walls = gp.wall_points(sb, gp.table_z_at(table, float(sb["x"]), float(sb["y"]))) if sb else None
         grasps, rejected = gp.plan(dets, depth, self.cam.K, T_cam, table, self.spec, walls=walls)
@@ -451,8 +454,23 @@ class PickCell:
                                    walls=walls)
         view = vision.draw_grasps(img, dets, grasps, rejected, self.cam.K, T_cam, self.spec)
         if self.out_dir:
-            self._save_shot(img, depth, view, dets, grasps, rejected)
+            self._save_shot(img, raw_depth, view, dets, grasps, rejected)
         return Shot(view, grasps, top, objects, scene)
+
+    def _drop_specks(self, depth, P, valid, dets, table):
+        """모든 물건 윗면(과 집는 통 벽)보다 SPECK_ABOVE 넘게 높은 아주 작은 덩어리 = 뎁스 잡티 → 뺀 (뎁스, 점, 유효)."""
+        tops = [float(np.nanpercentile(P[..., 2][d.mask & valid], 95)) for d in dets if np.any(d.mask & valid)]
+        floor = float(np.nanmedian(P[..., 2][valid])) if np.any(valid) else 0.0
+        sb_h = float(self.source_bin.get("h", 60.0)) if self.source_bin else 60.0
+        z_min = max(tops + [floor + sb_h]) + SPECK_ABOVE
+        bad = vision.depth_specks(depth, P, self.cam.K, z_min)
+        if not bad.any():
+            return depth, P, valid
+        depth = np.where(bad, np.nan, depth).astype(depth.dtype)
+        P = P.copy()
+        P[bad] = np.nan
+        self.log(f"  뎁스 잡티 {int(bad.sum())}화소 무시(물건보다 높은 작은 점)")
+        return depth, P, valid & ~bad
 
     def _objects(self, dets, T_cam, table, P, valid):
         """→ (가장 높은 물건 윗면 z, [(종류, 베이스 xy)]) — 잡기 후보가 없는 물건도 포함."""

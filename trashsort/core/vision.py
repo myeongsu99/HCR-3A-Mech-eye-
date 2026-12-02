@@ -161,6 +161,26 @@ def check_pointing(pos: Sequence[float], z_floor: float, min_reach: float, max_r
 
 # ---------------- 검출·그림 ----------------
 
+SPECK_MM2 = 100.0        # 이보다 작은(실제 면적) 높은 덩어리는 뎁스 잡티(반짝이는 캔 뚜껑 반사 등)
+
+
+def depth_specks(depth: np.ndarray, P: np.ndarray, K: np.ndarray, z_min: float,
+                 min_area_mm2: float = SPECK_MM2) -> np.ndarray:
+    """z_min보다 높은 점들의 연결 덩어리 중 실제 면적이 min_area_mm2보다 작은 것 → bool 화면.
+    화소 하나의 면적 = (뎁스/fx)·(뎁스/fy). 큰 높은 물체(모르는 물건·손)는 남는다."""
+    hi = np.isfinite(P[..., 2]) & (P[..., 2] > z_min)
+    out = np.zeros(hi.shape, bool)
+    if not hi.any():
+        return out
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(hi.astype(np.uint8), connectivity=8)
+    for i in range(1, n):
+        m = lab == i
+        d = float(np.nanmean(depth[m]))
+        if stats[i, cv2.CC_STAT_AREA] * (d / K[0, 0]) * (d / K[1, 1]) < min_area_mm2:
+            out |= m
+    return out
+
+
 def project(p, K, T_cam):
     pc = T_cam[:3, :3].T @ (np.asarray(p, float) - T_cam[:3, 3])
     return float(K[0, 0] * pc[0] / pc[2] + K[0, 2]), float(K[1, 1] * pc[1] / pc[2] + K[1, 2])
