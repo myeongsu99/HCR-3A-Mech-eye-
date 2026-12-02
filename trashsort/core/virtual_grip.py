@@ -22,6 +22,7 @@ FLOOR_GAP = 3.0         # 손가락 끝이 작업대 + 이만큼보다 아래면
 CUP_R = (25.0, 36.5)    # 종이컵 좁은 쪽·넓은 쪽 반지름(아랫지름 50, 윗지름 73)
 MIN_DEPTH_PX = 50       # 뎁스 있는 마스크 화소가 이보다 적으면 가상 물건을 만들지 않음
 SKIP_R = 40.0           # 치운 자리(가상 모드)에서 이 거리 안의 검출은 만들지 않음
+WALL_RGB = 150          # 설정에서 넣은 집는 통 벽 점의 3D 화면 색(회색)
 NAMES = {"can": "캔", "paper_cup": "종이컵", "plastic_bottle": "페트병"}
 
 
@@ -64,7 +65,7 @@ def _object_from(det, P, valid, K, T_cam, table) -> Optional[VObject]:
     if np.count_nonzero(m) < MIN_DEPTH_PX:
         return None
     seed = gp.footprint_xy(m, K, T_cam, 0.0).mean(axis=0)
-    tz = gp.table_z_at(table, *seed)
+    tz = gp.rest_z(P[m][:, 2], gp.table_z_at(table, *seed), det.cls)   # 쌓였으면 아래 물건 위
     cup = det.cls == "paper_cup"
     r = gp.SHAPES[det.cls].radius if det.cls in gp.SHAPES else 30.0
     foot = gp.footprint_xy(m, K, T_cam, tz + r)
@@ -90,8 +91,9 @@ def _object_from(det, P, valid, K, T_cam, table) -> Optional[VObject]:
 
 
 def build_scene(dets, P, valid, img, K, T_cam, table, keep: Sequence[VObject] = (), skip_xy=(),
-                step: int = 3) -> Scene:
-    """홈 사진 한 장 → 장면. keep(잡힌·통 안 물건)은 그대로, skip_xy 근처 검출은 만들지 않는다."""
+                step: int = 3, walls: Optional[np.ndarray] = None) -> Scene:
+    """홈 사진 한 장 → 장면. keep(잡힌·통 안 물건)은 그대로, skip_xy 근처 검출은 만들지 않는다.
+    walls: 집는 통 벽 점(gp.wall_points) — 벽 바깥쪽은 뎁스에 없어서 '통 벽' 점(−1)으로 더한다."""
     objects = list(keep)
     owner_img = np.full(valid.shape, -1, int)
     gone = np.zeros(valid.shape, bool)                 # 치운 물건(가상 모드: 사진은 그대로)의 화소는 점구름에서 뺀다
@@ -110,8 +112,12 @@ def build_scene(dets, P, valid, img, K, T_cam, table, keep: Sequence[VObject] = 
     seed = np.array([0.0, 0.0])
     if np.any(valid):
         seed = np.nanmean(P[valid][:, :2], axis=0)
-    return Scene(objects, P[sel].astype(float), owner_img[sel], img[sel][:, ::-1].astype(np.uint8),
-                 gp.table_z_at(table, *seed))
+    pts, own, col = P[sel].astype(float), owner_img[sel], img[sel][:, ::-1].astype(np.uint8)
+    if walls is not None and len(walls):
+        pts = np.concatenate([pts, np.asarray(walls, float)])
+        own = np.concatenate([own, np.full(len(walls), -1, own.dtype)])
+        col = np.concatenate([col, np.full((len(walls), 3), WALL_RGB, np.uint8)])
+    return Scene(objects, pts, own, col, gp.table_z_at(table, *seed))
 
 
 # ---------------- 판정 ----------------
@@ -295,6 +301,22 @@ class VirtualGripper:
                 o.state = "held"
                 self._hold = (j.target, np.linalg.inv(T) @ o.T)
         return result
+
+    def close_empty(self, force: str) -> bool:
+        """건드리기(nudge): 손가락만 닫음 — 실물 명령(램프)은 보내고, 잡기 판정·시도 횟수는 없음."""
+        result = self.inner.close(force)
+        self.width = 0.0
+        return result
+
+    def shift(self, k: int, dx: float, dy: float) -> None:
+        """건드려 끈 만큼 가상 물건을 수평으로 옮긴다(실물 사진은 그대로)."""
+        if self.scene is None:
+            return
+        o = self.scene.objects[k]
+        T = o.T.copy()
+        T[0, 3] += dx
+        T[1, 3] += dy
+        o.T = T
 
     def state(self):
         return self.inner.state() if hasattr(self.inner, "state") else None

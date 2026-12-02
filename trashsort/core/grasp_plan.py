@@ -28,20 +28,30 @@ class GripperSpec:
 
 @dataclass
 class Shape:
-    radius: float                # 눕힌 단면 반지름(mm) → 잡는 높이 = 작업대 + 반지름
+    radius: float                # 눕힌 단면 반지름(mm) → 잡는 높이 = 받침(작업대 또는 아래 물건) + 반지름
     grasp_frac: float            # 긴 방향 잡는 곳(좁은 끝에서의 비율)
     narrow_end_bottom: bool = False   # 종이컵: 좁은 쪽이 바닥, 그쪽에서 grasp_frac
     taper: float = 0.0           # 긴 방향 1mm당 폭 변화(좁은 끝 → 넓은 끝). 가려짐 판정에 씀
     min_width: float = 0.0       # 잡는 곳 실제 폭의 하한(mm). 몸 전체가 가려져 제 폭을 모를 때 기준
+    length: float = 0.0          # 보통 길이(mm). 한쪽 끝이 사진 밖이면 보이는 끝 + 길이/2 = 가운데. 0이면 사진 끝에 걸리면 안 잡음
+    lying_h: float = 0.0         # 누웠을 때 가장 높은 곳까지 높이(mm, 가장 굵은 지름). 쌓인 물건 받침 높이 = 윗면 − 이것
 
 
 SHAPES: Dict[str, Shape] = {
-    "can": Shape(32.5, 0.5, min_width=53.0),       # 실측(11-20): 지름 65, 길이 120mm. 11-24: 240·250mL 가는 캔은 지름 53 × 길이 약 140
-    "paper_cup": Shape(29.5, 0.35, True, (73 - 50) / 76, min_width=52.0),          # 실측: 윗지름 73, 아랫지름 50, 높이 76 → 잡는 곳 지름 약 58. 입구는 약해서 바닥 쪽
-    "plastic_bottle": Shape(31.5, 0.4, min_width=58.0),   # 500mL 원형: 지름 60~66(가운데 63), 높이 약 195. 좁은 끝 = 마개 → 0.4는 몸통
+    "can": Shape(32.5, 0.5, min_width=53.0, length=120.0, lying_h=65.0),       # 실측(11-20): 지름 65, 길이 120mm. 11-24: 240·250mL 가는 캔은 지름 53 × 길이 약 140
+    "paper_cup": Shape(29.5, 0.35, True, (73 - 50) / 76, min_width=52.0, lying_h=73.0),          # 실측: 윗지름 73, 아랫지름 50, 높이 76 → 잡는 곳 지름 약 58. 입구는 약해서 바닥 쪽
+    "plastic_bottle": Shape(31.5, 0.4, min_width=58.0, length=200.0, lying_h=66.0),   # 500mL 원형: 지름 60~66(가운데 63), 높이 약 195. 좁은 끝 = 마개 → 0.4는 몸통
 }
 ANGLES = (0.0, -15.0, 15.0, -30.0, 30.0)
 OFFSETS = (0.0, -10.0, 10.0, -20.0, 20.0)
+CUT_MIN_VIS = 0.6        # 사진 끝에 걸린 물건: 보통 길이의 이만큼은 보여야 잡음
+CUT_END = 0.3            # 사진 끝에 닿은 화소가 모두 긴 축 한쪽 끝 이 비율 안에 있어야(끝 하나만 잘림)
+CUT_CLEAR = 30.0         # 잡는 곳은 잘린 끝(안 보이는 곳)에서 이만큼 떨어져야(손가락 반폭 + 못 본 곳 여유)
+WALL_THICK = 20.0        # 집는 통 벽: 안쪽 바닥 끝(설정에서 찍은 모서리)에서 바깥으로 이 두께까지 장애물(벽 기울기 + 두께)
+WALL_STEP = (4.0, 5.0, 6.0)   # 벽 점 간격: 벽 따라, 두께 방향(손가락 두께 6보다 작게), 높이
+STACK_MIN = 10.0         # 받침이 작업대보다 이만큼 넘게 높아야 쌓인 것으로 침(뎁스 잡음)
+TOP_PCT = 90             # 물건 윗면 = 마스크 점 높이의 이 백분위(튀는 점에 강하게)
+MIN_TOP_PX = 50          # 뎁스 있는 마스크 화소가 이보다 적으면(투명 병 등) 작업대에 누운 것으로 침
 MIN_MASK = 2000          # 이보다 작은 마스크(화소)는 건너뜀
 EDGE = 5                 # 화면 가장자리에 닿으면 일부만 보여 중심을 모름
 TIP_BELOW = 5.0          # 손가락 끝 = 잡는 높이 − 5mm (작업대 + 3mm 아래로는 안 감)
@@ -91,6 +101,34 @@ def distinct(a: Grasp, b: Grasp) -> bool:
     """다시 시도할 만큼 다른 잡기인가: 닫는 방향(180° 주기) 15° 이상, 기울기 다름, 긴 방향 위치 10mm 이상."""
     d = abs(a.yaw - b.yaw) % 180.0
     return min(d, 180.0 - d) >= ALT_ANGLE - 1e-6 or a.tilt != b.tilt or abs(a.axis_off - b.axis_off) >= ALT_OFFSET - 1e-6
+
+
+def wall_points(source_bin, table_z: float) -> np.ndarray:
+    """집는 통 네 벽을 채운 점 (N, 3). 벽 바깥쪽은 카메라에서 벽에 가려 뎁스가 없어서, 없는 점을 빈 곳으로 보지 않게 넣는다.
+    source_bin = 현장 설정 workspace.source_bin(안쪽 바닥 중심·각도·가로 w·세로 l·높이 h)."""
+    sb = source_bin
+    a = math.radians(float(sb["deg"]))
+    ex, ey = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+    hw, hl, h = float(sb["w"]) / 2, float(sb["l"]) / 2, float(sb["h"])
+    s_al, s_th, s_z = WALL_STEP
+    zs = np.arange(table_z + 3.0, table_z + h + 1e-6, s_z)
+    out = []
+    for n, t, half_n, half_t in ((ex, ey, hw, hl), (-ex, ey, hw, hl), (ey, ex, hl, hw), (-ey, ex, hl, hw)):
+        al = np.arange(-half_t - WALL_THICK, half_t + WALL_THICK + 1e-6, s_al)
+        th = np.arange(0.0, WALL_THICK + 1e-6, s_th) + half_n
+        A, D, Z = np.meshgrid(al, th, zs, indexing="ij")
+        P = np.stack([sb["x"] + n[0] * D + t[0] * A, sb["y"] + n[1] * D + t[1] * A, Z], -1)
+        out.append(P.reshape(-1, 3))
+    return np.concatenate(out)
+
+
+def rest_z(zs: np.ndarray, table_z: float, cls: str) -> float:
+    """물건이 놓인 받침 높이: 작업대, 또는 다른 물건 위에 쌓였으면 (뎁스로 본 윗면 − 누운 높이). zs = 마스크 점 베이스 z."""
+    zs = zs[np.isfinite(zs)]
+    if len(zs) < MIN_TOP_PX or cls not in SHAPES:
+        return table_z
+    base = float(np.percentile(zs, TOP_PCT)) - SHAPES[cls].lying_h
+    return base if base > table_z + STACK_MIN else table_z
 
 
 def table_z_at(table, x, y) -> float:
@@ -156,7 +194,8 @@ def width_trend(xy: np.ndarray, a: np.ndarray, b: np.ndarray, a0: float, a1: flo
 
 
 def analytic_candidates(det: int, cls: str, xy: np.ndarray, table_z: float, spec: GripperSpec,
-                        conf: float = 1.0) -> List[Grasp]:
+                        conf: float = 1.0, cut: int = 0) -> List[Grasp]:
+    """cut: 사진 끝에 잘린 긴 축 끝(+1 = a1 쪽, −1 = a0 쪽, 0 = 다 보임)."""
     shape = SHAPES[cls]
     a, b = _axes(xy)
     pa, pb = xy @ a, xy @ b
@@ -169,6 +208,9 @@ def analytic_candidates(det: int, cls: str, xy: np.ndarray, table_z: float, spec
         w_hi = width_at(xy, a * (a0 + 0.85 * length) + b * mid_b, b, a, 10.0)
         s = a0 + shape.grasp_frac * length if w_lo <= w_hi else a1 - shape.grasp_frac * length
         slope = shape.taper if w_lo <= w_hi else -shape.taper
+    elif cut:                              # 보이는 끝 + 보통 길이/2 = 실제 가운데, 잘린 끝에서 CUT_CLEAR 안쪽
+        s = a0 + shape.length / 2 if cut > 0 else a1 - shape.length / 2
+        s = min(s, a1 - CUT_CLEAR) if cut > 0 else max(s, a0 + CUT_CLEAR)
     else:
         s = a0 + shape.grasp_frac * length
     trend = width_trend(xy, a, b, a0, a1, (b0 + b1) / 2, slope)
@@ -177,6 +219,8 @@ def analytic_candidates(det: int, cls: str, xy: np.ndarray, table_z: float, spec
     for off in OFFSETS:
         p_axis = s + off
         if not (a0 + spec.finger_width / 2 <= p_axis <= a1 - spec.finger_width / 2):
+            continue
+        if (cut > 0 and p_axis > a1 - CUT_CLEAR) or (cut < 0 and p_axis < a0 + CUT_CLEAR):
             continue
         cross = (b0 + b1) / 2
         for ang in ANGLES:
@@ -314,6 +358,28 @@ def check(g: Grasp, pts: np.ndarray, owner: np.ndarray, footprints: Dict[int, np
     return replace(g, state=state, clearance=clearance, score=score)
 
 
+def edge_cut(mask: np.ndarray, xy: np.ndarray, cls: str) -> int:
+    """사진 끝에 긴 축 한쪽 끝만 잘렸고 보통 길이의 CUT_MIN_VIS 이상 보이면 잘린 쪽(+1 = a1, −1 = a0), 아니면 0.
+    xy = footprint_xy(mask, ...)(화소 순서 같음). 종이컵은 넓은 쪽을 몰라서 0."""
+    shape = SHAPES.get(cls)
+    if shape is None or not shape.length or shape.narrow_end_bottom:
+        return 0
+    v, u = np.nonzero(mask)
+    h, w = mask.shape
+    edge = (v < EDGE) | (v >= h - EDGE) | (u < EDGE) | (u >= w - EDGE)
+    a, _ = _axes(xy)
+    p = xy @ a
+    a0, a1 = _extent(p)
+    if a1 - a0 < CUT_MIN_VIS * shape.length or not edge.any():
+        return 0
+    pe = p[edge]
+    if np.all(pe >= a1 - CUT_END * (a1 - a0)):
+        return 1
+    if np.all(pe <= a0 + CUT_END * (a1 - a0)):
+        return -1
+    return 0
+
+
 def _touches_edge(mask: np.ndarray) -> bool:
     return bool(mask[:EDGE].any() or mask[-EDGE:].any() or mask[:, :EDGE].any() or mask[:, -EDGE:].any())
 
@@ -348,17 +414,21 @@ def drop_duplicates(dets: Sequence[Detection], inside: float = DUP_INSIDE) -> Li
 
 
 def plan(dets: Sequence[Detection], depth: np.ndarray, K: np.ndarray, T_cam: np.ndarray, table,
-         spec: GripperSpec, candidates=None) -> Tuple[List[Grasp], List[Tuple[int, str]]]:
-    """검출마다 가장 좋은 잡기 하나, 점수 높은 순. candidates(det, cls, xy, table_z, spec, conf) 바꿔 끼우기 가능."""
+         spec: GripperSpec, candidates=None, walls: Optional[np.ndarray] = None) -> Tuple[List[Grasp], List[Tuple[int, str]]]:
+    """검출마다 가장 좋은 잡기 하나, 점수 높은 순. candidates(det, cls, xy, table_z, spec, conf) 바꿔 끼우기 가능.
+    walls: 뎁스에 없는 장애물 점 (N, 3)(집는 통 벽, wall_points) — 주인 없는 점(−1)으로 더한다."""
     from . import vision as fo
     gen = candidates or analytic_candidates
-    P = fo.depth_to_base(depth, K, T_cam)
+    P_full = P = fo.depth_to_base(depth, K, T_cam)
     owner_img = np.full(depth.shape, -1, np.int32)
     for i, d in enumerate(dets):
         owner_img[d.mask & (owner_img < 0)] = i
     P, sub_owner = P[::2, ::2], owner_img[::2, ::2]     # 2칸마다 1점: 손가락 자리 하나에 약 250점, 판단엔 충분
     valid = np.isfinite(P[..., 2])
     pts, owner = P[valid], sub_owner[valid]
+    if walls is not None and len(walls):
+        pts = np.concatenate([pts, np.asarray(walls, float)])
+        owner = np.concatenate([owner, np.full(len(walls), -1, owner.dtype)])
 
     footprints, centers_z, rejected, grasps = {}, {}, [], []
     for i, d in enumerate(dets):
@@ -368,6 +438,7 @@ def plan(dets: Sequence[Detection], depth: np.ndarray, K: np.ndarray, T_cam: np.
         if len(u) == 0:
             continue
         tz = table_z_at(table, *footprint_xy(d.mask, K, T_cam, 0.0).mean(axis=0))
+        tz = rest_z(P_full[d.mask][:, 2], tz, d.cls)      # 쌓였으면 아래 물건 윗면이 받침
         footprints[i] = footprint_xy(d.mask, K, T_cam, tz + SHAPES[d.cls].radius)
         centers_z[i] = tz
     for i, d in enumerate(dets):
@@ -377,14 +448,16 @@ def plan(dets: Sequence[Detection], depth: np.ndarray, K: np.ndarray, T_cam: np.
         if d.mask.sum() < MIN_MASK:
             rejected.append((i, f"마스크가 작음({int(d.mask.sum())}화소)"))
             continue
-        if _touches_edge(d.mask):
+        cut = edge_cut(d.mask, footprints[i], d.cls) if _touches_edge(d.mask) else 0
+        if _touches_edge(d.mask) and not cut:
             rejected.append((i, "화면 가장자리에 걸림"))
             continue
         # 걸림 확인에는 작업대보다 높은 점만, 물건 주변(LOCAL_R)만 필요하다(11-19: 전체 점이면 6개에 37초)
         near = (pts[:, 2] > centers_z[i] + 3.0) & (
             np.linalg.norm(pts[:, :2] - footprints[i].mean(axis=0), axis=1) < LOCAL_R)
         graded = [g if g.reason else check(g, pts[near], owner[near], footprints, spec, centers_z[i])
-                  for g in gen(i, d.cls, footprints[i], centers_z[i], spec, d.conf)]
+                  for g in (gen(i, d.cls, footprints[i], centers_z[i], spec, d.conf, cut=cut) if cut
+                            else gen(i, d.cls, footprints[i], centers_z[i], spec, d.conf))]
         ok = [g for g in graded if g.state]
         if ok:
             ranked = sorted(ok, key=lambda g: -g.score)

@@ -601,3 +601,57 @@ class RetryRunnerTests(unittest.TestCase):
         self.assertEqual(len(r._deferred), 1)
         r._prune_deferred([("paper_cup", np.array([300.0, -80.0]))])
         self.assertEqual(r._deferred, [])
+
+
+# ---------------- 가상 건드려 잡기 ----------------
+from trashsort.core import nudge as _nudge          # noqa: E402
+
+_A = np.radians(VRZ + 90.0)                          # 집는 통을 캔 긴 축에 맞춰 돌림: 벽이 캔과 나란함
+NSB = {"x": 300.0, "y": -80.0, "deg": VRZ + 90.0, "w": 200.0, "l": 200.0, "h": 60.0}
+_EY = np.array([-np.sin(_A), np.cos(_A)])
+WALL_XY = np.array([300.0, -80.0]) - _EY * (100.0 - 33.5)     # −ey 벽에 1mm 틈으로 붙은 캔
+
+
+class NudgeRunnerTests(unittest.TestCase):
+    def tearDown(self):
+        if hasattr(self, "r"):
+            self.r.estop()
+            self.r.join(5.0)
+
+    def make(self, pick_at=None, source="가상"):
+        from trashsort.drivers.gripper import FakeGripper
+        s = sim.FakeSession(move_time=0.02)
+        sh = pp.Shot(view=np.zeros((4, 4, 3), np.uint8), grasps=[], top=40.0, objects=[("can", WALL_XY.copy())])
+        walls = _gp.wall_points(NSB, 0.0)
+        sh.scene = _cans_scene([tuple(WALL_XY)], walls)
+        cell = FakeCell([sh], {})
+        cell.session, cell.c, cell.virtual, cell.skip_xy = s, VC, True, []
+        cell.source_bin, cell.spec = NSB, _gp.GripperSpec()
+        cell.gripper = _vg.VirtualGripper(FakeGripper(0.0), s, _gp.GripperSpec(), VC, cell.bins)
+        at = pick_at or (lambda nd: nd.grasp.center[:2])
+        cell.plan_nudge = lambda nd, top: (pp.nudge_sequence(nd, HOME_T, VC, top, _vcycle_at(*at(nd))), [])
+        self.cell = cell
+        self.r = rn.Runner(lambda log: cell, s, wait_sec=0.05, source=source)
+        return self.r, s, cell
+
+    def logs(self):
+        return chr(10).join(self.r.snapshot()["log"])
+
+    def test_wall_can_nudged_then_grasped(self):
+        r, s, cell = self.make()
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "가상: 캔 → can 통" in self.logs()), self.logs())
+        text = self.logs()
+        self.assertIn("캔: 벽에 붙어 못 잡음 → 건드려서 40mm 떼어 놓고 잡기", text)
+        self.assertIn("가상: 캔을 벽에서 40mm 떼어 놓음", text)
+        self.assertLess(text.index("떼어 놓음"), text.index("가상 잡기 성공"))
+        self.assertEqual(cell.gripper.tries, 1)                    # 건드리기 닫기는 잡기 시도가 아님
+        self.assertTrue(wait_for(lambda: len(r._gone) >= 2), r._gone)   # 원래 자리와 옮긴 자리 모두 치운 것으로
+
+    def test_failed_nudge_grasp_not_repeated(self):
+        r, s, cell = self.make(pick_at=lambda nd: nd.grasp.center[:2] + 40.0 * nd.direction)   # 빗나가는 잡기
+        self.assertTrue(r.start()[0])
+        self.assertTrue(wait_for(lambda: "캔: 1번 못 잡음" in self.logs(), 20), self.logs())
+        time.sleep(1.0)
+        self.assertEqual(self.logs().count("떼어 놓음"), 1, self.logs())
+        self.assertNotEqual(r.snapshot()["state"], "일시정지")

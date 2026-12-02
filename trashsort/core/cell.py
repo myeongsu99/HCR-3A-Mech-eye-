@@ -287,6 +287,29 @@ def giveup_steps(cur: List[Step]) -> List[Step]:
             _line(_step_end(cur, "하강"), _approach_end(cur), "상승")]
 
 
+def nudge_sequence(nd, home_T: np.ndarray, c: PickConfig, object_top: float, pick: List[Step]) -> List[Step]:
+    """가상 건드려 잡기: 접근 → 손가락 닫기(판정 없음) → 누르는 점으로 하강 → 벽 반대쪽으로 끌기 → 가상 물건 옮김 →
+    접근 높이로 상승 → 옮긴 물건 잡기(pick = 옮긴 자리 잡기의 pick_sequence, 그 접근 자세부터)."""
+    _, home_ori = hm.T_to_pose(home_T)
+    n = np.asarray(nd.direction, float)
+    rz = gp.yaw_to_rz(math.degrees(math.atan2(n[1], n[0])) % 180.0, round(home_ori[2], 6))
+
+    def tip(p):
+        pos, ori = vision.pointing_pose([p[0], p[1], p[2] + c.air], c.tool_len, rz, c.tip_offset)
+        return hm.pose_to_T(pos, ori)
+
+    p0 = np.asarray(nd.contact, float)
+    p1 = p0 + np.array([n[0], n[1], 0.0]) * nd.dist
+    up = max(p0[2] + c.approach, object_top + c.transit_clear)
+    pre, down, end, lift = tip([*p0[:2], up]), tip(p0), tip(p1), tip([*p1[:2], up])
+    d = n * nd.dist
+    k = [s.label for s in pick].index("벌리기")
+    return [_line(home_T, pre, "건드리러 접근"), Step("close_empty", [], "strong", "손가락 닫기"),
+            _line(pre, down, "건드리러 내려감"), _line(down, end, "끌기"),
+            Step("shift", [], (nd.target, float(d[0]), float(d[1])), "건드림"), _line(end, lift, "건드린 뒤 상승"),
+            _line(lift, _approach_end(pick), "다른 자리로"), *pick[k:]]
+
+
 @dataclass
 class Shot:
     """홈에서 찍은 한 장의 결과. objects = 검출된 모든 물건의 (종류, 베이스 xy), 잡기 후보가 없는 것도 포함."""
@@ -396,7 +419,9 @@ class PickCell:
         img, depth, T_cam, P, valid = self._capture()
         table = vision.fit_table(P[valid][::7])
         dets = self._detect(img, T_cam, table)
-        grasps, rejected = gp.plan(dets, depth, self.cam.K, T_cam, table, self.spec)
+        sb = self.source_bin
+        walls = gp.wall_points(sb, gp.table_z_at(table, float(sb["x"]), float(sb["y"]))) if sb else None
+        grasps, rejected = gp.plan(dets, depth, self.cam.K, T_cam, table, self.spec, walls=walls)
         kept = outside_bins(grasps, self.bins, self.c.bin_half + 5.0)
         if len(kept) < len(grasps):
             self.log(f"  담는 통 자리 안 {len(grasps) - len(kept)}개는 집지 않음")
@@ -412,7 +437,8 @@ class PickCell:
         if self.virtual:
             from . import virtual_grip as vg
             keep = self.gripper.kept() if hasattr(self.gripper, "kept") else []
-            scene = vg.build_scene(dets, P, valid, img, self.cam.K, T_cam, table, keep=keep, skip_xy=self.skip_xy)
+            scene = vg.build_scene(dets, P, valid, img, self.cam.K, T_cam, table, keep=keep, skip_xy=self.skip_xy,
+                                   walls=walls)
         view = vision.draw_grasps(img, dets, grasps, rejected, self.cam.K, T_cam, self.spec)
         if self.out_dir:
             self._save_shot(img, depth, view, dets, grasps, rejected)
@@ -426,7 +452,7 @@ class PickCell:
             if not d.mask.any():
                 continue
             seed = gp.footprint_xy(d.mask, self.cam.K, T_cam, 0.0).mean(axis=0)
-            tz = gp.table_z_at(table, *seed)
+            tz = gp.rest_z(P[..., 2][d.mask & valid], gp.table_z_at(table, *seed), d.cls)
             r = gp.SHAPES[d.cls].radius if d.cls in gp.SHAPES else 0.0
             objects.append((d.cls, gp.footprint_xy(d.mask, self.cam.K, T_cam, tz + r).mean(axis=0)))
         return (float(max(tops)) if tops else -math.inf), objects
@@ -442,6 +468,17 @@ class PickCell:
     def plan(self, g: gp.Grasp, top: float):
         q = list(self.robot.state().joint)
         return pick_sequence(g, self.home_T, self.bins, self.c, top, self.mount, q[5], self.robot.model, q_start=q)
+
+    def plan_nudge(self, nd, top: float):
+        """가상 건드려 잡기 계획 → (단계, 범위 문제). 옮긴 자리 잡기를 먼저 계획하고 그 앞에 건드리기를 붙인다."""
+        pick, problems = self.plan(nd.grasp, top)
+        if problems:
+            return pick, problems
+        steps = nudge_sequence(nd, self.home_T, self.c, top, pick)
+        poses = [T for s in steps if s.kind == "move" for T in s.poses]
+        labels = [s.label for s in steps if s.kind == "move" for _ in s.poses]
+        return steps, path_problems(poses, list(self.home[0]), q_start=list(self.robot.state().joint), labels=labels,
+                                    model=self.robot.model)
 
     def look_in_bin(self, cls: str) -> dict:
         """확인 자세에서 한 장: 통 안 종류별 개수 → 판정. 뎁스가 없는 물건은 화면 무게중심 광선을 통 바닥 + 30에 맞춤.

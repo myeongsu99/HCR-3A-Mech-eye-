@@ -81,9 +81,11 @@ def render_ids(boxes):
     o = T_CAM[:3, 3]
     depth = (TABLE_Z - o[2]) / d[..., 2]
     ids = np.full(depth.shape, -1, np.int32)
-    for k, (cx, cy, lx, ly, h) in enumerate(boxes):
-        lo = np.array([cx - lx / 2, cy - ly / 2, TABLE_Z])
-        hi = np.array([cx + lx / 2, cy + ly / 2, TABLE_Z + h])
+    for k, box in enumerate(boxes):
+        cx, cy, lx, ly, h = box[:5]
+        z0 = TABLE_Z + (box[5] if len(box) > 5 else 0.0)      # 6번째 값: 바닥에서 띄운 높이(다른 물건 위에 쌓임)
+        lo = np.array([cx - lx / 2, cy - ly / 2, z0])
+        hi = np.array([cx + lx / 2, cy + ly / 2, z0 + h])
         with np.errstate(divide="ignore", invalid="ignore"):
             t1, t2 = (lo - o) / d, (hi - o) / d
         tn = np.nanmax(np.minimum(t1, t2), axis=-1)
@@ -94,11 +96,11 @@ def render_ids(boxes):
     return depth.astype(np.float32), ids
 
 
-def run(boxes, classes):
-    """classes[k] = 상자 k의 종류, None이면 검출 안 된 물체(통 벽 등)."""
+def run(boxes, classes, walls=None):
+    """classes[k] = 상자 k의 종류, None이면 검출 안 된 물체(통 벽 등). walls = 집는 통 벽 점(뎁스에 없는 벽)."""
     depth, ids = render_ids(boxes)
     dets = [gp.Detection(c, 0.9, ids == k) for k, c in enumerate(classes) if c is not None]
-    return gp.plan(dets, depth, K, T_CAM, TABLE, gp.GripperSpec())
+    return gp.plan(dets, depth, K, T_CAM, TABLE, gp.GripperSpec(), walls=walls)
 
 
 def can_at(dx=0.0, dy=0.0, **kw):

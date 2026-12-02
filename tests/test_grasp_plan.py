@@ -6,7 +6,7 @@ import numpy as np
 from trashsort.core import grasp_plan as gp
 from trashsort.core import vision
 from tests import scenes as sc
-from tests.scenes import CAN, K, R, T_CAM, TABLE, TABLE_Z, can_at, render_ids, run
+from tests.scenes import CAN, GRASP_C, K, R, T_CAM, TABLE, TABLE_Z, can_at, render_ids, run
 
 C = sc.GRASP_C
 
@@ -52,6 +52,66 @@ class SingleTests(unittest.TestCase):
         grasps, rejected = run([can_at(lx=12.0, ly=12.0, h=12.0)], ["can"])
         self.assertEqual(grasps, [])
         self.assertEqual(len(rejected), 1)
+
+
+class StackTests(unittest.TestCase):
+    """쌓인 물건: 잡는 높이 = 뎁스로 본 윗면 − 누운 높이 + 반지름(바닥에 누웠다고 치지 않음)."""
+    def test_can_on_top_of_another_object_grasped_at_its_height(self):
+        under = (GRASP_C[0], GRASP_C[1], 160.0, 160.0, 60.0)              # 검출 안 된 받침(아래 물건)
+        top = (GRASP_C[0], GRASP_C[1], 120.0, 2 * R, 2 * R, 60.0)         # 받침 위에 누운 캔
+        grasps, rejected = run([under, top], [None, "can"])
+        self.assertEqual(len(grasps), 1, rejected)
+        self.assertAlmostEqual(grasps[0].center[2], TABLE_Z + 60.0 + R, delta=3.0)
+
+    def test_can_lying_on_floor_stays_at_floor_height(self):
+        grasps, rejected = run([(GRASP_C[0], GRASP_C[1], 120.0, 2 * R, 2 * R)], ["can"])
+        self.assertEqual(len(grasps), 1, rejected)
+        self.assertAlmostEqual(grasps[0].center[2], TABLE_Z + R, delta=0.5)
+
+
+RB = gp.SHAPES["plastic_bottle"].radius
+
+
+class EdgeTests(unittest.TestCase):
+    """사진 끝에 한쪽 끝만 걸린 물건: 보이는 끝 + 제 길이의 반 = 실제 가운데를 잡는다(이 장면 사진 아래 끝 ≈ 베이스 x 262)."""
+    def test_bottle_with_end_past_image_edge_grasped_at_true_middle(self):
+        bottle = (342.0, -130.0, 200.0, 2 * RB, RB)          # x 242~442: 아래 끝 약 20mm가 사진 밖
+        grasps, rejected = run([bottle], ["plastic_bottle"])
+        self.assertEqual(len(grasps), 1, rejected)
+        self.assertAlmostEqual(grasps[0].center[0], 342.0, delta=10.0)
+        self.assertGreater(grasps[0].center[0] - 262.0, gp.CUT_CLEAR)
+
+    def test_mostly_outside_still_rejected(self):
+        grasps, rejected = run([(242.0, -130.0, 200.0, 2 * RB, RB)], ["plastic_bottle"])   # 반 넘게 사진 밖
+        self.assertEqual(grasps, [])
+        self.assertEqual(rejected[0][1], "화면 가장자리에 걸림")
+
+    def test_paper_cup_at_edge_still_rejected(self):
+        grasps, rejected = run([(280.0, -130.0, 76.0, 60.0, 29.5)], ["paper_cup"])          # 컵은 넓은 쪽을 몰라서
+        self.assertEqual(grasps, [])
+        self.assertEqual(rejected[0][1], "화면 가장자리에 걸림")
+
+
+class SourceBinWallTests(unittest.TestCase):
+    """벽 바깥은 카메라에서 벽에 가려 뎁스가 없다 → 설정한 집는 통 벽을 장애물 점으로 넣어야 손가락이 벽에 안 놓인다."""
+    def bin_with_floor_edge_at(self, dy):
+        # 안쪽 바닥 아래 변(−y 쪽)이 캔 중심에서 dy인 통(가로 300 × 세로 200, 회전 0)
+        return {"x": GRASP_C[0], "y": GRASP_C[1] + dy + 100.0, "deg": 0.0, "w": 300.0, "l": 200.0, "h": 60.0}
+
+    def test_wall_points_lie_on_the_four_walls_up_to_rim(self):
+        sb = self.bin_with_floor_edge_at(-38.0)
+        w = gp.wall_points(sb, TABLE_Z)
+        self.assertAlmostEqual(w[:, 2].max(), TABLE_Z + 60.0, delta=3.0)
+        inside = (np.abs(w[:, 0] - sb["x"]) < 150 - 1) & (np.abs(w[:, 1] - sb["y"]) < 100 - 1)
+        self.assertFalse(inside.any())                     # 안쪽 바닥 위에는 없음
+
+    def test_finger_beyond_unseen_wall_rejected(self):
+        """벽 상자를 그리지 않음(뎁스 없음). 캔 손가락(중심 ±40)이 바닥 끝(−38) 너머 벽 자리에 놓이는 수직 잡기는 안 됨."""
+        free, _ = run([can_at()], ["can"])
+        self.assertTrue(any(g.tilt == 0.0 for g in [free[0]] + free[0].alts))          # 벽을 모르면 수직으로 잡음
+        walled, rejected = run([can_at()], ["can"], walls=gp.wall_points(self.bin_with_floor_edge_at(-38.0), TABLE_Z))
+        for g in walled:
+            self.assertFalse(any(a.tilt == 0.0 for a in [g] + g.alts), g)
 
 
 class TouchingTests(unittest.TestCase):

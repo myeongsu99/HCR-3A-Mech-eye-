@@ -105,7 +105,7 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(judge_at(300, -80, tip_z=1.0).reason, "손가락이 작업대에 닿음")
 
 
-def synthetic_view(cls="can", length=120.0, deg=20.0, depth_ok=True):
+def synthetic_view(cls="can", length=120.0, deg=20.0, depth_ok=True, lift=0.0):
     """위에서 수직으로 보는 카메라(높이 500) + 긴 직사각형 마스크 하나."""
     K = np.array([[600.0, 0, 320], [0, 600.0, 240], [0, 0, 1]])
     T_cam = np.eye(4)
@@ -114,7 +114,7 @@ def synthetic_view(cls="can", length=120.0, deg=20.0, depth_ok=True):
     h, w = 480, 640
     r = gp.SHAPES[cls].radius
     v, u = np.mgrid[0:h, 0:w]
-    zc = 500 - r                                             # 물건 가운데 높이까지 거리
+    zc = 500 - r - lift                                      # 물건 가운데 높이까지 거리(lift: 다른 물건 위에 쌓인 높이)
     x = (u - 320) * zc / 600.0
     y = -(v - 240) * zc / 600.0
     a = np.radians(deg)
@@ -122,7 +122,7 @@ def synthetic_view(cls="can", length=120.0, deg=20.0, depth_ok=True):
     t = -x * np.sin(a) + y * np.cos(a)
     mask = (np.abs(s) <= length / 2) & (np.abs(t) <= r)
     depth = np.full((h, w), 500.0)
-    depth[mask] = 500 - 2 * r
+    depth[mask] = 500 - 2 * r - lift
     P = np.zeros((h, w, 3))
     P[..., 0] = 300 + (u - 320) * depth / 600.0
     P[..., 1] = -80 - (v - 240) * depth / 600.0
@@ -145,6 +145,19 @@ class SceneTests(unittest.TestCase):
         self.assertAlmostEqual(o.T[2, 3], 32.5, delta=1.0)
         self.assertGreater(len(sc.points), 0)
         self.assertTrue((sc.owner == 0).any())
+
+    def test_stacked_object_sits_at_measured_height(self):
+        """다른 물건 위에 누운 캔: 가상 물건도 뎁스로 본 높이에(바닥에 두면 아래 물건과 겹쳐 '닿음'이 남)."""
+        o = vg.build_scene(*synthetic_view(lift=60.0)).objects[0]
+        self.assertAlmostEqual(o.T[2, 3], 60.0 + 32.5, delta=1.0)
+
+    def test_source_bin_walls_added_as_wall_points(self):
+        """뎁스에 없는 벽 바깥쪽에서도 가상 손가락이 '통 벽에 닿음'이 되게 벽 점(owner −1)을 넣는다."""
+        args = synthetic_view()
+        walls = gp.wall_points({"x": 300.0, "y": -80.0, "deg": 0.0, "w": 200.0, "l": 200.0, "h": 60.0}, 0.0)
+        plain, walled = vg.build_scene(*args), vg.build_scene(*args, walls=walls)
+        self.assertEqual(len(walled.points) - len(plain.points), len(walls))
+        self.assertTrue(np.all(walled.owner[-len(walls):] == -1))
 
     def test_build_objects_skips_mask_without_depth(self):
         sc = vg.build_scene(*synthetic_view(depth_ok=False))
@@ -226,6 +239,24 @@ class VirtualGripperTests(unittest.TestCase):
             g.close("strong")
         self.assertEqual(g.tries, 0)
         self.assertIsNone(g.last)
+
+    def test_close_empty_for_nudge_does_not_judge_or_count(self):
+        """건드리기: 손가락을 닫기만(램프는 보냄) — 잡기 판정·시도 횟수 없음, 화면 폭 0."""
+        from trashsort.drivers.gripper import IoGripper
+        from trashsort.drivers.sim import SimPlcIo
+        io = SimPlcIo(delay=0.0)
+        g = self.make(IoGripper(io, timeout=0.5))
+        g.close_empty("strong")
+        self.assertEqual(io.do()[:2], [0, 1])
+        self.assertEqual((g.tries, g.held, g.width), (0, None, 0.0))
+        self.assertIsNone(g.last)
+
+    def test_shift_moves_table_object(self):
+        g = self.make()
+        before = g.scene.objects[0].T.copy()
+        g.shift(0, 0.0, 40.0)
+        np.testing.assert_allclose(g.scene.objects[0].T[:3, 3], before[:3, 3] + [0.0, 40.0, 0.0])
+        np.testing.assert_allclose(g.scene.objects[0].T[:3, :3], before[:3, :3])
 
     def test_held_object_follows_flange(self):
         g = self.make()

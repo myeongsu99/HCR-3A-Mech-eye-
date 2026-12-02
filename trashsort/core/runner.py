@@ -20,7 +20,7 @@ import numpy as np
 
 from . import cell as pp
 from . import geometry as hm
-from . import clearance, kin, motion, vision
+from . import clearance, kin, motion, nudge, vision
 from ..drivers.gripper import GripperError
 from ..drivers.hcr3a_io import IoError
 
@@ -85,6 +85,8 @@ class Runner:
         self._img_n = 0
         self._gone = []                             # 가상: 옮긴 물건 자리(같은 사진이라 실제로는 안 없어짐)
         self._deferred = []                         # 가상 그리퍼: 못 잡아 미룬 물건 {"cls", "xy", "rounds"}
+        self._nudge_failed = []                     # 가상 건드려 잡기: 건드리고도 못 잡은 물건 자리(다시 건드리지 않음)
+        self._nudge_msgs = None                     # 건드리기 못 하는 이유(바뀔 때만 기록)
         self._cloud = None                          # 가상 그리퍼 운전: (번호, 점구름 바이트) — 홈 사진마다
         self._obstacles = None                      # 가상 그리퍼 운전: 실물 여유 검사 장애물(홈 사진마다)
         self._cam_pts = None
@@ -332,6 +334,9 @@ class Runner:
                     continue
                 chosen = (g, steps)
                 break
+            nd = None
+            if chosen is None and self._virtual() and getattr(shot, "scene", None) is not None:
+                chosen, nd = self._plan_nudge(shot)
             if chosen is None:
                 with self._lock:
                     self._target = None
@@ -343,7 +348,12 @@ class Runner:
             with self._lock:
                 self._bad = []
                 self._pending = {"g": g, "g0": g, "steps": steps, "i": 0, "j": 0, "top": shot.top}
-            self.log(f"{NAMES.get(g.cls, g.cls)} 집어서 {NAMES.get(g.cls, g.cls)} 통으로")
+                if nd is not None:
+                    self._pending["nudged_from"] = shot.scene.objects[nd.target].T[:2, 3].tolist()
+            name = NAMES.get(g.cls, g.cls)
+            if nd is not None:
+                self.log(f"{name}: 벽에 붙어 못 잡음 → 건드려서 {nd.dist:.0f}mm 떼어 놓고 잡기")
+            self.log(f"{name} 집어서 {name} 통으로")
             self._execute()
             self._finish(self._pending)
 
@@ -375,11 +385,56 @@ class Runner:
                         if s.kind == "close" and g_.last is not None and not g_.last.ok:
                             self._retry(p)             # 남은 단계를 다른 후보로(또는 포기) 바꿔 처음부터
                             continue
+                elif s.kind == "close_empty":          # 건드리기: 손가락만 닫음(잡기 판정 없음)
+                    g_ = self.cell.gripper
+                    (g_.close_empty if hasattr(g_, "close_empty") else g_.close)(s.arg)
+                elif s.kind == "shift":                # 건드려 끈 만큼 가상 물건을 옮김
+                    k, dx, dy = s.arg
+                    g_ = self.cell.gripper
+                    if hasattr(g_, "shift"):
+                        g_.shift(k, dx, dy)
+                    self.log(f"가상: {NAMES.get(g.cls, g.cls)}을 벽에서 {math.hypot(dx, dy):.0f}mm 떼어 놓음")
                 elif s.kind == "check":
                     r = self.cell.look_in_bin(s.arg)
                     self._put_image("check", r.get("vis"))
             p["i"] += 1
             p["j"] = 0
+
+    # ---------- 가상 건드려 잡기 ----------
+    def _plan_nudge(self, shot):
+        """잡을 물건이 없을 때: 벽에 붙은 물건을 건드려 떼어 놓고 잡는 계획. → ((잡기, 단계), Nudge) 또는 (None, None)."""
+        sb = getattr(self.cell, "source_bin", None)
+        if not sb or not hasattr(self.cell, "plan_nudge"):
+            return None, None
+        scene = shot.scene
+        self._nudge_failed = [xy for xy in self._nudge_failed
+                              if any(math.dist(np.asarray(p, float)[:2], xy) <= pp.REMOVED_RADIUS
+                                     for _, p in shot.objects)]
+        msgs = []
+        for k in nudge.candidates(scene, sb, [np.asarray(g.center, float)[:2] for g in shot.grasps]):
+            o = scene.objects[k]
+            name = NAMES.get(o.cls, o.cls)
+            if any(math.dist(o.T[:2, 3], xy) <= pp.REMOVED_RADIUS for xy in self._nudge_failed + self._gone):
+                continue
+            nd, why = nudge.plan(k, scene, sb, getattr(self.cell, "spec", None) or nudge.gp.GripperSpec())
+            if nd is None:
+                msgs.append(f"{name}: 건드리기 못 함 — {why}")
+                continue
+            steps, problems = self.cell.plan_nudge(nd, shot.top)
+            if not problems:
+                problems, _ = self._kin_problems(steps)
+            if not problems:
+                problems = self._clearance_problems(steps)
+            if problems:
+                msgs.append(f"{name}: 건드리기 못 함 — {problems[0]}")
+                continue
+            self._nudge_msgs = None
+            return (nd.grasp, steps), nd
+        if msgs and msgs != self._nudge_msgs:
+            for m in msgs:
+                self.log(m)
+        self._nudge_msgs = msgs
+        return None, None
 
     # ---------- 잡기 재시도·미룬 물건 ----------
     def _retry(self, p) -> None:
@@ -430,6 +485,8 @@ class Runner:
                                  for c, xy in objects)]
 
     def _finish(self, p) -> None:
+        if p.get("giveup") and p.get("nudged_from") is not None:     # 건드리고도 못 잡음: 그 자리는 다시 건드리지 않음
+            self._nudge_failed.append(list(p["nudged_from"]))
         if p.get("giveup"):
             g = p["g0"]
             name = NAMES.get(g.cls, g.cls)
@@ -442,7 +499,7 @@ class Runner:
                 self.log(f"{name}: 두 번째에도 못 잡음 — 손으로 고쳐 놓으면 다시 시도")
             self._run_home()
             return
-        self._after_cycle(p["g"])
+        self._after_cycle(p["g"], p.get("nudged_from"))
 
     def _log_virtual(self, g_, kind: str) -> None:
         if kind == "close" and g_.last is not None:
@@ -456,11 +513,14 @@ class Runner:
         return [g for g in grasps
                 if all(math.dist(np.asarray(g.center)[:2], xy) > pp.REMOVED_RADIUS for xy in self._gone)]
 
-    def _after_cycle(self, g) -> None:
+    def _after_cycle(self, g, nudged_from=None) -> None:
+        """nudged_from: 건드려 옮긴 물건의 원래 자리(실물 사진에는 그 자리에 그대로 있음)."""
         with self._lock:
             self._pending = None
         if self.source == "가상":                  # 저장된 사진은 안 바뀜 → 옮긴 물건은 치운 것으로 치고 다음 물건
             self._gone.append(np.asarray(g.center, float)[:2].tolist())
+            if nudged_from is not None:
+                self._gone.append(list(nudged_from))
             self.log(f"가상: {NAMES.get(g.cls, g.cls)}을 치운 것으로 침(사진은 그대로)")
             return
         if self.cell.c.air <= 0 and not self._virtual():   # 실제 모드: 물건이 옮겨졌으니 바로 다음
@@ -472,7 +532,7 @@ class Runner:
             self._sleep(self.wait_sec)
             shot = self.cell.look()                 # 가벼운 촬영(잡기 계획 없음): 확인 한 번 약 3초
             self._put_image("home", shot.view)
-            if pp.removed(shot, g.cls, np.asarray(g.center)[:2]):
+            if pp.removed(shot, g.cls, np.asarray(nudged_from if nudged_from is not None else g.center)[:2]):
                 self.log(f"{name} 치움 확인")
                 return
 

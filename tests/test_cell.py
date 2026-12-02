@@ -290,6 +290,22 @@ class PickCellTests(unittest.TestCase):
         self.assertTrue(any("집는 통 밖 1개" in m for m in logs), logs)
         self.assertEqual(len(c.look().objects), 1)
 
+    def test_pick_bin_walls_passed_to_grasp_planning(self):
+        """벽 바깥은 뎁스가 없으므로 집는 통 벽 점을 잡기 계획에 넘긴다(손가락이 벽 너머에 놓이지 않게)."""
+        from unittest import mock
+        c = self.cell(*self.scene())
+        c.source_bin = {"x": float(tg.GRASP_C[0]), "y": float(tg.GRASP_C[1]), "deg": 0.0, "w": 200.0, "l": 200.0,
+                        "h": 60.0}
+        real = gp.plan
+        seen = {}
+        def spy(*a, **kw):
+            seen["walls"] = kw.get("walls")
+            return real(*a, **kw)
+        with mock.patch.object(gp, "plan", side_effect=spy):
+            c.shoot()
+        self.assertIsNotNone(seen.get("walls"))
+        self.assertGreater(len(seen["walls"]), 1000)
+
     def test_objects_include_ungraspable(self):
         """검출은 됐지만 잡기 후보가 없는 물건(작은 마스크)도 objects에 들어가야 '치움'으로 오판하지 않는다."""
         shot = self.cell(*self.scene()).shoot()
@@ -592,3 +608,44 @@ class PrototypeParityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NudgeSequenceTests(unittest.TestCase):
+    """가상 건드려 잡기: 닫고 → 윗면에 눌러 대고 → 벽 반대쪽으로 끌고 → 가상 물건 옮김 → 올라가서 → 옮긴 자리 잡기."""
+    def nudge(self):
+        from trashsort.core import nudge
+        g = gp.Grasp(0, "can", np.array([300.0, -20.0, 32.5]), 90.0, 75.0, state="clear", source="N")
+        return nudge.Nudge(0, np.array([300.0, -76.25, 57.6]), np.array([0.0, 1.0]), 40.0, g)
+
+    def steps(self):
+        pick, _ = pp.pick_sequence(self.nudge().grasp, HOME_T, DEMO_BINS, cfg(), 60.0)
+        return cell.nudge_sequence(self.nudge(), HOME_T, cfg(), 60.0, pick), pick
+
+    def test_order_then_pick_from_its_approach(self):
+        steps, pick = self.steps()
+        labels = [s.label for s in steps]
+        k = labels.index("하강")
+        self.assertEqual(labels[:k], ["건드리러 접근", "손가락 닫기", "건드리러 내려감", "끌기", "건드림",
+                                      "건드린 뒤 상승", "다른 자리로", "벌리기"])
+        self.assertEqual(labels[k:], [s.label for s in pick][2:])
+        kinds = {s.label: s.kind for s in steps}
+        self.assertEqual((kinds["손가락 닫기"], kinds["건드림"]), ("close_empty", "shift"))
+        self.assertEqual(steps[4].arg, (0, 0.0, 40.0))
+
+    def test_pick_cell_plans_nudge_from_current_joint(self):
+        c = PickCellTests().cell([], np.zeros((4, 4)))
+        steps, problems = c.plan_nudge(self.nudge(), 60.0)
+        self.assertEqual(problems, [])
+        self.assertEqual(steps[0].label, "건드리러 접근")
+        self.assertIn("닫기", [s.label for s in steps])
+
+    def test_press_at_contact_then_level_drag_along_direction(self):
+        steps, pick = self.steps()
+        nd = self.nudge()
+        tip = lambda T: T[:3, 3] + T[:3, :3] @ [0.0, 0.0, cfg().tool_len]       # tip_offset 0
+        end = {s.label: s.poses[-1] for s in steps if s.kind == "move"}
+        np.testing.assert_allclose(tip(end["건드리러 내려감"]), nd.contact, atol=0.5)
+        np.testing.assert_allclose(tip(end["끌기"]), nd.contact + [0.0, 40.0, 0.0], atol=0.5)
+        drag = [s for s in steps if s.label == "끌기"][0].poses
+        self.assertTrue(all(abs(tip(T)[2] - nd.contact[2]) < 0.5 for T in drag))
+        self.assertGreater(tip(end["건드리러 접근"])[2], nd.contact[2] + 30.0)    # 위에서 내려옴
