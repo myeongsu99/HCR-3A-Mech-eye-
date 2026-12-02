@@ -574,6 +574,25 @@ class Runner:
         self.log("홈 도착")
 
     # ---------- 화면용 ----------
+    def _plc(self) -> Optional[dict]:
+        """PLC 램프 그리퍼: 로봇 DO(벌려라·닫아라 = PLC 입력)와 DI(램프 = PLC 출력). 램프 그리퍼가 아니면 None.
+        PLC에 직접 붙지 않고 로봇이 계속 보내는 IO 상태를 읽는다(PLC 쪽 XG5000 연결과 안 부딪힘)."""
+        g = self.cell.gripper
+        lamp = getattr(g, "inner", g)                  # 가상 그리퍼는 램프 그리퍼를 감쌈
+        io = getattr(lamp, "io", None)
+        if io is None or not hasattr(lamp, "open_do"):
+            return None
+        try:
+            di, do = io.di(), io.do()
+        except Exception:                               # 연결 끊김 등: 화면엔 안 보이게
+            return None
+
+        def bit(v, n):
+            return bool(v[n]) if 0 <= n < len(v) else False
+        pins = {k: int(getattr(lamp, k)) for k in ("open_do", "close_do", "open_di", "close_di")}
+        return {"open_cmd": bit(do, pins["open_do"]), "close_cmd": bit(do, pins["close_do"]),
+                "open_lamp": bit(di, pins["open_di"]), "close_lamp": bit(di, pins["close_di"]), "pins": pins}
+
     def _camera(self, joint):
         """카메라 좌표계(4×4 행 순서) = 손 좌표 · X(손눈 보정). 6축 하우징 장착이면 손 좌표 = 플랜지 · Rz(−sign·q6)."""
         if self.mount is None:
@@ -607,6 +626,7 @@ class Runner:
         else:
             snap.update(servo=False, speed=None, position=None, orientation=None, joint=None, home_mm=None, frames=[],
                         camera=None)
+        snap["plc"] = self._plc()
         g = self.cell.gripper
         if self._virtual() and hasattr(g, "snapshot") and s is not None:
             snap["vg"] = g.snapshot()

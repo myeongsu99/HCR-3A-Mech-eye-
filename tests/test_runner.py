@@ -682,3 +682,38 @@ class WedgeRunnerTests(unittest.TestCase):
         r = self.wedge_scene("clear")
         self.assertTrue(r.start()[0])
         self.assertTrue(wait_for(lambda: "가상 잡기 실패: 손가락이 캔에 닿음" in self.logs()), self.logs())
+
+
+class PlcSnapshotTests(unittest.TestCase):
+    """운영 화면 PLC 램프: 로봇 DO(벌려라·닫아라) = PLC 입력, 로봇 DI(램프) = PLC 출력을 상태에 싣는다."""
+    def make(self, gripper):
+        s = sim.FakeSession(move_time=0.05)
+        cell = FakeCell([shot([])], {})
+        cell.session, cell.gripper = s, gripper
+        return rn.Runner(lambda log: cell, s)
+
+    def test_lamp_gripper_signals_in_snapshot(self):
+        from trashsort.drivers.gripper import IoGripper
+        from trashsort.drivers.sim import SimPlcIo
+        g = IoGripper(SimPlcIo(delay=0.0), open_do=0, close_do=1, open_di=0, close_di=1, timeout=0.5)
+        r = self.make(g)
+        g.close("strong")
+        self.assertEqual(r.snapshot()["plc"], {"open_cmd": False, "close_cmd": True, "open_lamp": False,
+                                               "close_lamp": True, "pins": {"open_do": 0, "close_do": 1,
+                                                                            "open_di": 0, "close_di": 1}})
+        g.open(80.0)
+        p = r.snapshot()["plc"]
+        self.assertEqual((p["open_cmd"], p["close_cmd"], p["open_lamp"], p["close_lamp"]), (True, False, True, False))
+
+    def test_virtual_gripper_reads_inner_lamps(self):
+        from trashsort.drivers.gripper import IoGripper
+        from trashsort.drivers.sim import SimPlcIo
+        inner = IoGripper(SimPlcIo(delay=0.0), timeout=0.5)
+        s = sim.FakeSession(move_time=0.05)
+        vg = _vg.VirtualGripper(inner, s, _gp.GripperSpec(), VC, {})
+        r = self.make(vg)
+        vg.open(80.0)
+        self.assertTrue(r.snapshot()["plc"]["open_lamp"])
+
+    def test_no_lamps_no_plc(self):
+        self.assertIsNone(self.make(SimpleNamespace(open=lambda w: None, close=lambda f: None)).snapshot()["plc"])

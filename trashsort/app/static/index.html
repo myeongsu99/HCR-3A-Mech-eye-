@@ -51,6 +51,16 @@
   #vmark.ok { display:block; background:#d3f9d8; color:#1a7f37; } #vmark.ng { display:block; background:#ffe3e3; color:#c62828; }
   #b-cloud { position:absolute; right:10px; top:8px; display:none; font-size:12px; }
   .vrow { display:none; }
+  #plc { display:none; margin-top:14px; border-top:1px solid var(--line); padding-top:10px; }
+  #plc h3 { margin:0 0 2px; font-size:13px; color:var(--sub); font-weight:600; }
+  #plc .pins { font-size:11px; color:var(--sub); margin-bottom:4px; }
+  #ladder { width:100%; height:auto; display:block; }
+  #ladder .w { stroke:#56606b; stroke-width:1.5; fill:none; }
+  #ladder .rail { stroke:#1f6feb; stroke-width:2.5; }
+  #ladder .lbl { font:9px ui-monospace, Consolas, monospace; fill:#c62828; text-anchor:middle; }
+  #ladder .nm { font:10px system-ui, "Malgun Gothic", sans-serif; fill:var(--sub); text-anchor:middle; }
+  #ladder .el .f { fill:transparent; } #ladder .el.on .f { fill:#1f6feb; }
+  #ladder .el line, #ladder .el circle { stroke:#1d232a; stroke-width:1.5; fill:none; }
 </style>
 </head>
 <body>
@@ -92,6 +102,11 @@
     </div>
     <div id="msg"></div>
     <div class="keys">키보드: Space = 정지(일시), Esc = 긴급정지</div>
+    <div id="plc">
+      <h3>PLC 램프 (로봇 IO로 본 신호, 실시간)</h3>
+      <div class="pins" id="plc-pins"></div>
+      <svg id="ladder" viewBox="0 0 300 172" aria-label="PLC 사다리 신호"></svg>
+    </div>
   </aside>
 </main>
 <script src="/static/three.min.js"></script>
