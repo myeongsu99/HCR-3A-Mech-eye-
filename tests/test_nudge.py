@@ -68,6 +68,17 @@ class PlanTests(unittest.TestCase):
         self.assertIsNotNone(nd, why)
         np.testing.assert_allclose(nd.direction, [0.0, 1.0], atol=1e-6)
 
+    def test_slim_can_overlapping_wall_band_uses_its_own_radius(self):
+        """12-02 실물: 가는 캔(반지름 26.5)이 벽(설정한 바닥 끝)에 겹쳐 보임. 누르는 점·윗면은 그 캔의 반지름으로
+        (보통 캔 반지름 32.5로 치면 닫은 손가락 뒤쪽이 벽 띠에 걸려 막힘)."""
+        T = np.eye(4)
+        T[:3, 3] = [300.0, -180.0 + 26.5 - 5.0, 26.5]
+        slim = vg.VObject("can", T, 138.0, 26.5, 26.5)
+        nd, why = nudge.plan(0, scene([slim]), SB, gp.GripperSpec())
+        self.assertIsNotNone(nd, why)
+        self.assertAlmostEqual(T[1, 3] - nd.contact[1], 26.5 / 2, delta=0.5)
+        self.assertAlmostEqual(nd.grasp.open_w, 2 * 26.5 + 2 * gp.GripperSpec().margin, delta=0.5)
+
     def test_object_away_from_walls_not_nudged(self):
         nd, why = nudge.plan(0, scene([can(300.0, -80.0)]), SB, gp.GripperSpec())
         self.assertIsNone(nd)

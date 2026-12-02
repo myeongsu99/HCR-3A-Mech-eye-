@@ -238,6 +238,19 @@ class RemovedTests(unittest.TestCase):
                                    np.array([300.0, -80.0])))
 
 
+    def test_lower_same_class_under_removed_one_counts_as_removed(self):
+        """12-02: 캔 위에 캔(종이컵 위에 종이컵). 위 것을 치우면 아래 것이 거의 같은 xy에 남음 → 높이로 다른 물건임을 안다."""
+        sh = self.shot([("can", (319.0, -31.0, 18.0))])
+        self.assertTrue(pp.removed(sh, "can", np.array([328.0, -15.0, 75.0])))
+        self.assertFalse(pp.removed(sh, "can", np.array([328.0, -15.0, 30.0])))      # 같은 높이면 그대로(안 치움)
+
+    def test_objects_carry_center_height(self):
+        c = PickCellTests().cell(*PickCellTests().scene())
+        objs = c.look().objects
+        self.assertTrue(all(len(p) == 3 for _, p in objs))
+        self.assertAlmostEqual(objs[0][1][2], tg.TABLE_Z + tg.R, delta=2.0)     # 보통 캔(둘째는 20mm 작은 덩어리)
+
+
 class PickCellTests(unittest.TestCase):
     def cell(self, dets, depth):
         cam = SimpleNamespace(K=tg.K, capture=lambda: Frame(np.zeros(depth.shape + (3,), np.uint8), depth))

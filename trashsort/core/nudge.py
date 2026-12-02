@@ -85,7 +85,7 @@ def plan(k: int, scene, sb, spec: gp.GripperSpec) -> Tuple[Optional[Nudge], str]
     ctr, cz = o.T[:2, 3].copy(), float(o.T[2, 3])
     ax = o.T[:2, 0]
     across = np.array([-ax[1], ax[0]])
-    r = gp.SHAPES[o.cls].radius if o.cls in gp.SHAPES else o.r
+    r = o.radius_at(0.0)                                       # 가상 물건 반지름(사진에서 잰 값, 종이컵은 가운데)
     # 끌려 갈 자리(옮긴 물건이 새로 차지하는 곳)에 다른 물건
     half_n = float(np.max(np.abs(np.vstack([ax * o.length / 2, across * max(o.r, o.r2)]) @ n)))
     half_t = float(np.max(np.abs(np.vstack([ax * o.length / 2, across * max(o.r, o.r2)]) @ np.array([-n[1], n[0]]))))

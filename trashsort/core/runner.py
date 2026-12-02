@@ -538,7 +538,8 @@ class Runner:
             self._sleep(self.wait_sec)
             shot = self.cell.look()                 # 가벼운 촬영(잡기 계획 없음): 확인 한 번 약 3초
             self._put_image("home", shot.view)
-            if pp.removed(shot, g.cls, np.asarray(nudged_from if nudged_from is not None else g.center)[:2]):
+            at = np.asarray(g.center, float) if nudged_from is None else np.array([*nudged_from[:2], g.center[2]])
+            if pp.removed(shot, g.cls, at):            # 높이도 봄: 위 것을 치우면 아래 같은 종류가 같은 xy에 남음
                 self.log(f"{name} 치움 확인")
                 return
 

@@ -321,14 +321,23 @@ class Shot:
 
 
 REMOVED_RADIUS = 40.0
+REMOVED_DZ = 25.0          # 같은 물건으로 보는 가운데 높이 차(쌓인 두 물건은 지름 50mm 넘게 차이)
 SOURCE_MARGIN = 20.0        # 집는 통 테두리에 걸친 물건은 중심이 이만큼 밖이어도 통 안으로 침(mm)
 LOOK_TABLE_STEP = 40        # look(): 작업대 면을 점 40개에 하나로 맞춤(0.3초, 7개에 하나와 0.1mm 차이, 11-26 --sim)
 
 
 def removed(shot: Shot, cls: str, xy, radius: float = REMOVED_RADIUS) -> bool:
-    """공중 연습: 방금 간 물건(종류 cls, 잡을 점 xy)을 사람이 치웠는지 = 같은 종류가 radius 안에 없음."""
-    return not any(c == cls and float(np.hypot(*(np.asarray(p)[:2] - np.asarray(xy)[:2]))) <= radius
-                   for c, p in shot.objects)
+    """공중 연습·가상 그리퍼: 방금 간 물건(종류 cls, 잡을 점 xy 또는 xyz)을 사람이 치웠는지 = 같은 종류가 radius 안에 없음.
+    둘 다 높이가 있으면 높이도 REMOVED_DZ 안이어야 같은 물건(위 것을 치우면 아래에 쌓였던 같은 종류가 같은 xy에 남음)."""
+    q = np.asarray(xy, float)
+    for c, p in shot.objects:
+        p = np.asarray(p, float)
+        if c != cls or float(np.hypot(*(p[:2] - q[:2]))) > radius:
+            continue
+        if len(p) > 2 and len(q) > 2 and abs(p[2] - q[2]) > REMOVED_DZ:
+            continue
+        return False
+    return True
 
 
 class PickCell:
@@ -451,8 +460,8 @@ class PickCell:
         for d in dets:
             if not d.mask.any():
                 continue
-            foot, _, _ = gp.object_rest(d.mask, P, self.cam.K, T_cam, table, d.cls)
-            objects.append((d.cls, foot.mean(axis=0)))
+            foot, tz, r = gp.object_rest(d.mask, P, self.cam.K, T_cam, table, d.cls)
+            objects.append((d.cls, np.array([*foot.mean(axis=0), tz + r])))     # 가운데 xy + 가운데 높이
         return (float(max(tops)) if tops else -math.inf), objects
 
     def look(self) -> Shot:
