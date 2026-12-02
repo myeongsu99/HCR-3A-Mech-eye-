@@ -686,7 +686,7 @@ class WedgeRunnerTests(unittest.TestCase):
 
 
 class PlcSnapshotTests(unittest.TestCase):
-    """운영 화면 PLC 램프: 로봇 DO(벌려라·닫아라) = PLC 입력, 로봇 DI(램프) = PLC 출력을 상태에 싣는다."""
+    """운영 화면 PLC 램프: 로봇 DO(열기·닫기 명령) = PLC 입력, 로봇 DI(램프) = PLC 출력을 상태에 싣는다."""
     def make(self, gripper):
         s = sim.FakeSession(move_time=0.05)
         cell = FakeCell([shot([])], {})

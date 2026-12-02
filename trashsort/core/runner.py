@@ -576,7 +576,7 @@ class Runner:
 
     # ---------- 화면용 ----------
     def _plc(self) -> Optional[dict]:
-        """PLC 램프 그리퍼: 로봇 DO(벌려라·닫아라 = PLC 입력)와 DI(램프 = PLC 출력). 램프 그리퍼가 아니면 None.
+        """PLC 램프 그리퍼: 로봇 DO(열기·닫기 명령 = PLC 입력)와 DI(램프 = PLC 출력). 램프 그리퍼가 아니면 None.
         PLC에 직접 붙지 않고 로봇이 계속 보내는 IO 상태를 읽는다(PLC 쪽 XG5000 연결과 안 부딪힘)."""
         g = self.cell.gripper
         lamp = getattr(g, "inner", g)                  # 가상 그리퍼는 램프 그리퍼를 감쌈

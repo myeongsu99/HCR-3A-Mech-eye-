@@ -11,10 +11,10 @@ const ENABLE = {                      // 상태별 누를 수 있는 버튼(runn
 // ---------- 3D (view3d.js) ----------
 const view = View3D(document.getElementById("scene"));
 
-// ---------- PLC 램프 사다리 (trash 프로젝트 두 줄: 벌림·닫힘 램프 자기유지) ----------
+// ---------- PLC 램프 사다리 (trash 프로젝트 두 줄: 열림·닫힘 램프 자기유지) ----------
 // 접점·코일 켜짐 = XG5000 모니터처럼 파랗게: a접점은 신호 켜짐, b접점은 신호 꺼짐(전류가 흐름), 코일은 출력 켜짐.
 const RUNGS = [
-  { y: 36, a: ["P00000", "open_cmd"], b: ["P00002", "close_cmd"], hold: ["P00044", "open_lamp"], name: "벌림 램프" },
+  { y: 36, a: ["P00000", "open_cmd"], b: ["P00002", "close_cmd"], hold: ["P00044", "open_lamp"], name: "열림 램프" },
   { y: 112, a: ["P00002", "close_cmd"], b: ["P00000", "open_cmd"], hold: ["P00045", "close_lamp"], name: "닫힘 램프" },
 ];
 function ladderSvg() {
