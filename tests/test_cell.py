@@ -622,6 +622,7 @@ class RetryStepTests(unittest.TestCase):
         np.testing.assert_allclose(r[1].poses[-1], self.end(self.cur, "접근"), atol=1e-9)
 
 
+@unittest.skipUnless(os.path.isdir(os.path.join(REPO, "spike", "vision")), "시제품(spike/) 없음")
 class PrototypeParityTests(unittest.TestCase):
     """같은 잡기·홈·통·장착이면 시제품(spike/vision/pick_place.py)과 모든 자세가 같다. 시제품이 남아 있는 동안만.
     다른 점 하나: 수직 잡기의 하강 끝은 잡기 계획대로 손가락 끝이 gp.TIP_BELOW 더 아래(시제품은 잡는 높이에서 멈춤)."""

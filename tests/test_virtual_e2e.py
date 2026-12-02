@@ -52,7 +52,8 @@ class VirtualE2ETests(unittest.TestCase):
             self.assertEqual(vg["tries"], 2)
         finally:
             rn.estop()
-            rn.join(10)
+            rn.join(120)                                 # 분석 중이면 끝날 때까지(남은 스레드가 다음 시험과 겹치지 않게)
+            self.assertFalse(rn._worker is not None and rn._worker.is_alive(), "사이클 스레드가 끝나지 않음")
             for c in closers:
                 c.close()
 

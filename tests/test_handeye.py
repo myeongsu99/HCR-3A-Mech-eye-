@@ -56,6 +56,7 @@ class HandEyeTests(unittest.TestCase):
         self.assertLess(rot_deg(r["X"], X), 0.1)
         self.assertTrue(r["passed"])
 
+    @unittest.skipUnless(os.path.isdir(PROTO), "시제품 수집 자료 없음")
     def test_write_hand_eye_same_keys_as_demo(self):
         with open(os.path.join(REPO, "sites", "demo", "hand_eye.json"), encoding="utf-8") as f:
             demo = json.load(f)

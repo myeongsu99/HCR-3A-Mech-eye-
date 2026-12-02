@@ -100,7 +100,8 @@ def run_cycle(test, folder):
             test.assertTrue(any(line.endswith(f" 그리퍼 {name} 확인") for line in log), log)
     finally:
         rn.estop()
-        rn.join(10.0)
+        rn.join(120.0)                                   # 분석 중이면 끝날 때까지(남은 스레드가 다음 시험과 겹치지 않게)
+        test.assertFalse(rn._worker is not None and rn._worker.is_alive(), "사이클 스레드가 끝나지 않음")
         for c in closers:
             c.close()
 

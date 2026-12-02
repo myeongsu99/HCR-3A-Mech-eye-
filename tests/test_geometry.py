@@ -1,5 +1,6 @@
 """자세·회전 계산(R = Rz·Ry·Rx), 보간, 6축 하우징 장착 좌표."""
 import math
+import os
 import unittest
 
 import numpy as np
@@ -69,6 +70,8 @@ class WristMountTests(unittest.TestCase):
         self.assertEqual(hm.MOUNTS, {"flange": None, "wrist+": 1, "wrist-": -1})
 
 
+@unittest.skipUnless(os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "spike", "gui")),
+                     "시제품(spike/) 없음")
 class PrototypeParityTests(unittest.TestCase):
     """시제품(spike/)과 같은 값을 내는지. 시제품이 남아 있는 동안만."""
 
