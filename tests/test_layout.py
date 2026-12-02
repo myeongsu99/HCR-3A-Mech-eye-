@@ -16,8 +16,8 @@ class LayoutTests(unittest.TestCase):
     def test_demo_matches_site(self):
         l = layout.demo()
         self.assertEqual(l.bins["plastic_bottle"], (522.8, -63.2))
-        self.assertAlmostEqual(layout.bins_of(l)["can"].point[2], 140.0)
-        self.assertAlmostEqual(l.table["z"], -8.0)
+        self.assertAlmostEqual(layout.bins_of(l)["can"].point[2], 139.6)
+        self.assertAlmostEqual(l.table["z"], -8.4)
 
     def test_dict_round_trip(self):
         self.assertEqual(layout.from_dict(layout.to_dict(layout.demo())), layout.demo())
@@ -35,7 +35,8 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("담는 통 크기", str(cm.exception))
 
     def test_home_joint_demo(self):
-        np.testing.assert_allclose(layout.home_joint(layout.demo(), M), M.home_joint, atol=0.5)   # 홈 기록과 모델이 0.5mm 다름
+        site = config.load_site(layout.DEMO_SITE, check_files=False)
+        np.testing.assert_allclose(layout.home_joint(layout.demo(), M), site.home_joint, atol=0.5)   # 현장에 저장한 홈 관절
 
     def test_rotated_source_bin_corners(self):
         l = layout.demo()

@@ -47,7 +47,7 @@ class TeachTests(unittest.TestCase):
 
     def test_home_problems_camera_must_look_down(self):
         self.assertEqual(teach.home_problems(M, home_state(), MOUNT), [])
-        T = hm.pose_to_T(*DEMO.home) @ hm.pose_to_T([0, 0, 0], [40.0, 0.0, 0.0])
+        T = hm.pose_to_T(*DEMO.home) @ hm.pose_to_T([0, 0, 0], [0.0, 40.0, 0.0])   # 홈에서 40° 기울임(손이 닿는 쪽)
         pos, ori = hm.T_to_pose(T)
         q = kin.ik(M, T, HOME_Q)
         probs = teach.home_problems(M, SimpleNamespace(position=pos, orientation=ori, joint=list(q)), MOUNT)

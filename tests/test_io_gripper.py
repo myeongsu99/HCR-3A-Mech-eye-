@@ -102,6 +102,17 @@ class RegistryTest(unittest.TestCase):
         return config.SiteConfig(folder=folder, site="t", robot={"driver": "hcr3a", "host": "10.0.0.5"},
                                  camera={}, gripper=gripper, model="", home=None, bins={}, workspace={})
 
+    def test_sim_robot_starts_at_site_home_joint(self):
+        """장비 없이(--sim): 시뮬레이터 로봇은 현장 홈 관절에서 시작(현장마다 홈이 다름). 없으면 모델 기본 홈."""
+        from trashsort.drivers import registry
+        from trashsort.drivers.hcr3a import HCR3A_MODEL
+        cfg = self.cfg({"driver": "fake"})
+        q = [10.0, -60.0, -60.0, -150.0, 90.0, 30.0]
+        cfg.home_joint = q
+        self.assertEqual(list(registry.make_robot(cfg, True).state().joint), q)
+        cfg.home_joint = None
+        self.assertEqual(list(registry.make_robot(cfg, True).state().joint), list(HCR3A_MODEL.home_joint))
+
     def test_robot_io_in_sim_uses_simulated_plc(self):
         from trashsort.drivers import registry
         g = registry.make_gripper(self.cfg({"driver": "robot_io", "open_do": 2, "close_do": 3,

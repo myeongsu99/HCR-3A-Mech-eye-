@@ -4,11 +4,16 @@ from typing import Optional
 from ..config import ConfigError, SiteConfig
 
 
-def make_robot(cfg: SiteConfig, sim: bool):
+def sim_robot(cfg: SiteConfig):
+    """장비 없이 쓰는 시뮬레이터 로봇: 현장 홈 관절(없으면 모델 기본 홈)에서 시작."""
     from .hcr3a import HCR3A_MODEL
+    from .sim import SimRobot
+    return SimRobot(HCR3A_MODEL, joint=list(cfg.home_joint) if cfg.home_joint else None)
+
+
+def make_robot(cfg: SiteConfig, sim: bool):
     if sim:
-        from .sim import SimRobot
-        return SimRobot(HCR3A_MODEL)
+        return sim_robot(cfg)
     from .hcr3a import HCR3ARobot
     r = cfg.robot
     return HCR3ARobot.connect(r["host"], float(r.get("speed", 0.2)), cfg.path(r["sdk_path"]),

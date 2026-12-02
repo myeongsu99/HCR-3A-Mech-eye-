@@ -21,24 +21,31 @@ class SimParityTests(unittest.TestCase):
     def test_sim_first_plan_matches_prototype(self):
         from trashsort.app import server
         from trashsort.core import grasp_plan as gp
-        runner, _ = server.build(server.parse_args(["--site", SITE, "--sim", REPLAY]))
-        new = runner.cell
-        new.out_dir = None                       # 현장 output/에 시험 사진을 남기지 않음
-        new.source_bin = None                    # 시험 사진은 예전 집는 통 자리에서 찍음(시제품엔 통 밖 거르기 없음)
-        new_shot = new.shoot()
-        new_steps, new_problems = new.plan(new_shot.grasps[0], new_shot.top)
-
+        from trashsort.core import geometry as hm
+        from trashsort.drivers.hcr3a import HCR3A_MODEL
+        from trashsort.drivers.sim import SimRobot
         sys.path[:0] = [os.path.join(REPO, "spike", d) for d in ("gui", "vision", "point", "calib")] + [REPO]
         import pick_place as opp
         import sim as osim
         import gripper as ogr
         import grasp_view as ogv
+
+        runner, _ = server.build(server.parse_args(["--site", SITE, "--sim", REPLAY]))
+        new = runner.cell
+        new.out_dir = None                       # 현장 output/에 시험 사진을 남기지 않음
+        new.source_bin = None                    # 시험 사진은 예전 집는 통 자리에서 찍음(시제품엔 통 밖 거르기 없음)
         old = opp.PickCell(osim.FakeSession(), osim.FakeCamera(REPLAY), ogr.FakeGripper(0.0),
                            opp.PickConfig(air=new.c.air, tip_offset=tuple(new.c.tip_offset)),
                            {k: opp.Bin(np.array(b.point, float), float(b.rz)) for k, b in new.bins.items()},  # 현장 통 위치
                            new.model_path,
                            0.5, log=lambda *a: None,
                            detect=lambda img, m, c: gp.keep_largest_part(ogv.detect(img, m, c)))  # 제품은 마스크 정리
+        st = old.session.status()                # 같은 사진을 같은 자세에서 본다: 시제품의 홈(현장 홈은 옮겨짐)
+        new.robot = SimRobot(HCR3A_MODEL, joint=list(st.joint))
+        new.home = (list(old.home[0]), list(old.home[1]))
+        new.home_T = hm.pose_to_T(*new.home)
+        new_shot = new.shoot()
+        new_steps, new_problems = new.plan(new_shot.grasps[0], new_shot.top)
         old_shot = old.shoot()
         old_steps, old_problems = old.plan(old_shot.grasps[0], old_shot.top)
 

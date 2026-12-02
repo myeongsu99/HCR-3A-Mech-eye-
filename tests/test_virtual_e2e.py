@@ -27,6 +27,7 @@ class VirtualE2ETests(unittest.TestCase):
         raw["gripper"] = {"driver": "robot_io", "open_do": 0, "close_do": 1, "open_di": 0, "close_di": 1, "virtual": True}
         raw["camera"]["hand_eye"] = os.path.join(DEMO, raw["camera"]["hand_eye"])
         raw["model"] = os.path.join(DEMO, raw["model"])
+        raw["workspace"].pop("source_bin", None)   # 재생 사진은 예전 얕은 집는 통에서 찍음(지금 설정한 통과 자리·크기 다름) → 통 벽·통 밖 거르기 없이
         with open(os.path.join(tmp, "site.json"), "w", encoding="utf-8") as f:
             json.dump(raw, f)
         rn, closers = server.build(server.parse_args(["--site", tmp, "--sim", REPLAY]))
