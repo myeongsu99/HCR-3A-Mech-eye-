@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+sites/*/output/
+sites/*/logs/
+sites/*/setup_state.json

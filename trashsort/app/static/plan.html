@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trashsort 배치 검토</title>
+<style>
+  :root { --bg:#f3f5f7; --panel:#ffffff; --ink:#1d232a; --sub:#5d6873; --line:#d9dee3; --accent:#1f6feb;
+          --ok:#1a7f37; --warn:#b26b00; --stop:#c62828; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, "Malgun Gothic", sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:8px 16px; background:var(--panel); border-bottom:4px solid var(--line); }
+  header h1 { font-size:16px; margin:0; }
+  body.virtual header { border-bottom-color:#3b5bdb; } body.real header { border-bottom-color:var(--stop); }
+  .source { font:800 18px system-ui, sans-serif; padding:4px 14px; border-radius:6px; background:#eef1f4; color:var(--sub); }
+  .source.real { background:var(--stop); color:#fff; } .source.virtual { background:#3b5bdb; color:#fff; }
+  #conn { margin-left:auto; }
+  .badges span { display:inline-block; padding:1px 8px; margin:2px 4px 2px 0; border-radius:10px; background:#eef1f4; font-size:12px; }
+  main { display:grid; grid-template-columns: 330px 1fr 380px; gap:12px; padding:12px 16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .card h3 { margin:0 0 8px; font-size:13px; color:var(--sub); font-weight:600; }
+  #steps ol { list-style:none; margin:0; padding:0; }
+  #steps li { padding:9px 10px; margin-bottom:6px; border-radius:6px; border:1px solid var(--line); cursor:pointer; }
+  #steps li .st { display:block; font-size:12px; color:var(--sub); }
+  #steps li.저장됨 { background:#e9f6ec; border-color:#9fd3ab; }
+  #steps li.다시 { background:#fff4e0; border-color:#f0c778; }
+  #steps li.잠김 { opacity:.45; cursor:not-allowed; }
+  #steps li.sel { outline:3px solid var(--accent); }
+  #scene { position:relative; height:52vh; min-height:340px; padding:0; overflow:hidden; }
+  #scene canvas { display:block; width:100%; height:100%; }
+  #jog { margin-top:12px; }
+  #jog .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px; }
+  #jog button { min-width:54px; padding:8px 6px; font-size:14px; }
+  #jog .lbl { width:44px; color:var(--sub); font-size:12px; }
+  #pose { font:12px ui-monospace, Consolas, monospace; color:var(--sub); }
+  .panel { display:none; } .panel.on { display:block; }
+  label { display:block; margin:6px 0 2px; font-size:12px; color:var(--sub); }
+  input, select { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:14px system-ui, sans-serif; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  button { font:600 14px system-ui, sans-serif; padding:10px 8px; border-radius:8px; border:1px solid var(--line); background:#f7f9fb; cursor:pointer; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  button.main { background:#e9f2ff; border-color:#9cc0f5; width:100%; margin-top:10px; }
+  img.shot { width:100%; aspect-ratio:1280/1024; object-fit:contain; background:#222; border-radius:4px; margin-top:8px; }
+  #state { font-size:20px; font-weight:700; } #reason { color:var(--sub); min-height:1.4em; }
+  .s-준비 { color:var(--accent); } .s-실행 { color:var(--ok); } .s-긴급정지 { color:var(--stop); } .s-연결 { color:var(--sub); }
+  #safety { display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:8px; }
+  #b-estop { grid-column: 1 / -1; background:var(--stop); color:#fff; border:3px solid #7f1414; font-size:20px; padding:16px 8px; }
+  #msg { min-height:1.4em; margin-top:6px; color:var(--warn); }
+  #log { height:150px; overflow:auto; font:12px/1.4 ui-monospace, Consolas, monospace; white-space:pre-wrap; margin:0; }
+  .hint { color:var(--sub); font-size:12px; margin:6px 0; }
+  .result { font:13px ui-monospace, Consolas, monospace; white-space:pre-wrap; margin-top:8px; }
+  .grid3 { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:6px; }
+  .grid5 { display:grid; grid-template-columns: repeat(5, 1fr); gap:6px; }
+  .sec { font-weight:600; margin-top:10px; }
+  .item { padding:6px 8px; border-radius:6px; margin-bottom:6px; border:1px solid var(--line); }
+  .item.ok { background:#e9f6ec; border-color:#9fd3ab; } .item.ng { background:#fde8e8; border-color:#f0a3a3; }
+  .item b { display:block; } .item span { font-size:12px; color:var(--sub); }
+  #verdict { font-size:22px; font-weight:800; } #verdict.ok { color:var(--ok); } #verdict.ng { color:var(--stop); }
+  .big { font-size:20px; font-weight:700; }
+  .source.plan { background:#5f3dc4; color:#fff; } body.plan header { border-bottom-color:#5f3dc4; }
+</style>
+</head>
+<body class="plan">
+<header>
+  <h1>trashsort 배치 검토</h1>
+  <span class="source plan">장비 연결 없음</span>
+  <span id="conn" class="badges" style="margin-left:auto"><span>서버 연결 중…</span></span>
+</header>
+<main>
+  <section class="card" id="inputs">
+    <h3>배치 (로봇 베이스 기준 mm)</h3>
+    <div class="sec">작업대</div>
+    <div class="grid5">
+      <div><label>x0</label><input data-k="table.x0" type="number"></div><div><label>x1</label><input data-k="table.x1" type="number"></div>
+      <div><label>y0</label><input data-k="table.y0" type="number"></div><div><label>y1</label><input data-k="table.y1" type="number"></div>
+      <div><label>높이 z</label><input data-k="table.z" type="number"></div>
+    </div>
+    <div class="sec">집는 통 (안쪽 바닥)</div>
+    <div class="grid3">
+      <div><label>가운데 x</label><input data-k="source_bin.x" type="number"></div><div><label>가운데 y</label><input data-k="source_bin.y" type="number"></div>
+      <div><label>각도 °</label><input data-k="source_bin.deg" type="number"></div>
+      <div><label>가로</label><input data-k="source_bin.w" type="number"></div><div><label>세로</label><input data-k="source_bin.l" type="number"></div>
+      <div><label>높이</label><input data-k="source_bin.h" type="number"></div>
+    </div>
+    <div class="sec">담는 통 (가운데 x, y)</div>
+    <div class="grid3">
+      <div><label>캔 x</label><input data-k="bins.can.0" type="number"></div><div><label>캔 y</label><input data-k="bins.can.1" type="number"></div><div></div>
+      <div><label>종이컵 x</label><input data-k="bins.paper_cup.0" type="number"></div><div><label>종이컵 y</label><input data-k="bins.paper_cup.1" type="number"></div><div></div>
+      <div><label>페트병 x</label><input data-k="bins.plastic_bottle.0" type="number"></div><div><label>페트병 y</label><input data-k="bins.plastic_bottle.1" type="number"></div><div></div>
+      <div><label>크기(가로=세로)</label><input data-k="bin_size" type="number"></div><div><label>높이</label><input data-k="bin_h" type="number"></div><div></div>
+    </div>
+    <div class="sec">홈 (플랜지, 도구 수직)</div>
+    <div class="grid3">
+      <div><label>x</label><input data-k="home.x" type="number"></div><div><label>y</label><input data-k="home.y" type="number"></div>
+      <div><label>z</label><input data-k="home.z" type="number"></div><div><label>rz °</label><input data-k="home.rz" type="number"></div>
+    </div>
+    <button class="main" id="b-review">검토</button>
+    <div id="msg"></div>
+  </section>
+
+  <section><div id="scene" class="card" style="height:78vh"></div></section>
+
+  <section>
+    <div class="card">
+      <div id="verdict">-</div>
+      <div id="items" style="margin-top:8px"></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h3>예상 사이클 시간 (속도 20%)</h3>
+      <div class="big" id="t-mean">-</div>
+      <div id="t-detail" class="result"></div>
+      <p class="hint">HCR-3A 실측 기록으로 맞춘 이동 시간 + 홈 사진 분석 + 정지 시간(그리퍼는 가정값 포함).</p>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h3>현장 설정 초안으로 저장</h3>
+      <label>현장 폴더 (없으면 만듦)</label><input id="save-folder" placeholder="sites/새현장">
+      <button class="main" id="b-save">초안으로 저장</button>
+      <p class="hint">저장한 폴더를 python -m trashsort setup --site &lt;폴더&gt; 로 열면 3·4·5단계가 "초안"으로 나옵니다.</p>
+    </div>
+    <div class="card" style="margin-top:12px"><h3>기록</h3><pre id="log" style="height:100px"></pre></div>
+  </section>
+</main>
+<script src="/static/three.min.js"></script>
+<script src="/static/OrbitControls.js"></script>
+<script src="/static/STLLoader.js"></script>
+<script src="/static/view3d.js"></script>
+<script src="/static/plan.js"></script>
+</body>
+</html>

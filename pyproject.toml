@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trashsort"
+version = "0.1.0"
+description = "재활용품(캔·종이컵·페트병) 로봇 분류 소프트웨어"
+requires-python = ">=3.11"
+dependencies = ["numpy", "opencv-python", "ultralytics"]
+
+[tool.setuptools.packages.find]
+include = ["trashsort*"]

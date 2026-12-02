@@ -1,0 +1,17 @@
+{
+ "source": "Mech-Eye NANO-GL_3D model_Right-angle connector_V2608.stp",
+ "parts": [
+  "CAMERA2",
+  "CABLE1",
+  "CABLE2"
+ ],
+ "mesh_size_mm": 5.0,
+ "merge_mm": 2.38,
+ "origin_cad_mm": [
+  5.488,
+  -48.537,
+  172.099
+ ],
+ "origin": "보는 축 ∩ 앞유리 면",
+ "axis_tilt_deg": 7.0
+}

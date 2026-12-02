@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trashsort 현장 설정</title>
+<style>
+  :root { --bg:#f3f5f7; --panel:#ffffff; --ink:#1d232a; --sub:#5d6873; --line:#d9dee3; --accent:#1f6feb;
+          --ok:#1a7f37; --warn:#b26b00; --stop:#c62828; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, "Malgun Gothic", sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:8px 16px; background:var(--panel); border-bottom:4px solid var(--line); }
+  header h1 { font-size:16px; margin:0; }
+  body.virtual header { border-bottom-color:#3b5bdb; } body.real header { border-bottom-color:var(--stop); }
+  .source { font:800 18px system-ui, sans-serif; padding:4px 14px; border-radius:6px; background:#eef1f4; color:var(--sub); }
+  .source.real { background:var(--stop); color:#fff; } .source.virtual { background:#3b5bdb; color:#fff; }
+  #conn { margin-left:auto; }
+  .badges span { display:inline-block; padding:1px 8px; margin:2px 4px 2px 0; border-radius:10px; background:#eef1f4; font-size:12px; }
+  main { display:grid; grid-template-columns: 210px 1fr 400px; gap:12px; padding:12px 16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .card h3 { margin:0 0 8px; font-size:13px; color:var(--sub); font-weight:600; }
+  #steps ol { list-style:none; margin:0; padding:0; }
+  #steps li { padding:9px 10px; margin-bottom:6px; border-radius:6px; border:1px solid var(--line); cursor:pointer; }
+  #steps li .st { display:block; font-size:12px; color:var(--sub); }
+  #steps li.저장됨 { background:#e9f6ec; border-color:#9fd3ab; }
+  #steps li.다시 { background:#fff4e0; border-color:#f0c778; }
+  #steps li.잠김 { opacity:.45; cursor:not-allowed; }
+  #steps li.초안 { background:#fff8db; border-color:#e0b000; }
+  #steps li.sel { outline:3px solid var(--accent); }
+  #scene { position:relative; height:52vh; min-height:340px; padding:0; overflow:hidden; }
+  #scene canvas { display:block; width:100%; height:100%; }
+  #jog { margin-top:12px; }
+  #jog .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px; }
+  #jog button { min-width:54px; padding:8px 6px; font-size:14px; }
+  #jog .lbl { width:44px; color:var(--sub); font-size:12px; }
+  #pose { font:12px ui-monospace, Consolas, monospace; color:var(--sub); }
+  .panel { display:none; } .panel.on { display:block; }
+  label { display:block; margin:6px 0 2px; font-size:12px; color:var(--sub); }
+  input, select { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:14px system-ui, sans-serif; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  button { font:600 14px system-ui, sans-serif; padding:10px 8px; border-radius:8px; border:1px solid var(--line); background:#f7f9fb; cursor:pointer; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  button.main { background:#e9f2ff; border-color:#9cc0f5; width:100%; margin-top:10px; }
+  img.shot { width:100%; aspect-ratio:1280/1024; object-fit:contain; background:#222; border-radius:4px; margin-top:8px; }
+  img.shot:not([src]) { display:none; }
+  #state { font-size:20px; font-weight:700; } #reason { color:var(--sub); min-height:1.4em; }
+  .s-준비 { color:var(--accent); } .s-실행 { color:var(--ok); } .s-긴급정지 { color:var(--stop); } .s-연결 { color:var(--sub); }
+  #safety { display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:8px; }
+  #b-estop { grid-column: 1 / -1; background:var(--stop); color:#fff; border:3px solid #7f1414; font-size:20px; padding:16px 8px; }
+  #msg { min-height:1.4em; margin-top:6px; color:var(--warn); }
+  #log { height:150px; overflow:auto; font:12px/1.4 ui-monospace, Consolas, monospace; white-space:pre-wrap; margin:0; }
+  .hint { color:var(--sub); font-size:12px; margin:6px 0; }
+  label.check { display:flex; gap:6px; align-items:center; margin-top:10px; font-weight:600; }
+  label.check input { width:auto; margin:0; }
+  .result { font:13px ui-monospace, Consolas, monospace; white-space:pre-wrap; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>trashsort 현장 설정</h1>
+  <span id="source" class="source">-</span>
+  <span id="site" class="badges"></span>
+  <span id="conn" class="badges"><span>서버 연결 중…</span></span>
+</header>
+<main>
+  <section id="steps" class="card">
+    <h3>단계</h3>
+    <ol>
+      <li data-step="connect">1 연결<span class="st"></span></li>
+      <li data-step="handeye">2 손눈 보정<span class="st"></span></li>
+      <li data-step="home">3 홈<span class="st"></span></li>
+      <li data-step="bins">4 담는 통<span class="st"></span></li>
+      <li data-step="workspace">5 작업대·집는 통<span class="st"></span></li>
+      <li data-step="verify">6 확인<span class="st"></span></li>
+    </ol>
+  </section>
+
+  <section>
+    <div id="scene" class="card"></div>
+    <div id="jog" class="card">
+      <h3>조그 (누를 때마다 한 번 이동)</h3>
+      <div class="row"><span class="lbl">간격</span>
+        <label style="width:auto;margin:0"><input type="radio" name="step" value="1" checked style="width:auto"> 1 mm · 1°</label>
+        <label style="width:auto;margin:0"><input type="radio" name="step" value="10" style="width:auto"> 10 mm · 5°</label>
+        <label style="width:auto;margin:0"><input type="radio" name="step" value="50" style="width:auto"> 50 mm · 5°</label>
+      </div>
+      <div class="row"><span class="lbl">직선</span>
+        <button data-jog="x,-1">X−</button><button data-jog="x,1">X+</button>
+        <button data-jog="y,-1">Y−</button><button data-jog="y,1">Y+</button>
+        <button data-jog="z,-1">Z−</button><button data-jog="z,1">Z+</button>
+        <button data-jog="rz,-1">Rz−</button><button data-jog="rz,1">Rz+</button>
+      </div>
+      <div class="row"><span class="lbl">관절</span>
+        <button data-jog="0,-1">J1−</button><button data-jog="0,1">J1+</button>
+        <button data-jog="1,-1">J2−</button><button data-jog="1,1">J2+</button>
+        <button data-jog="2,-1">J3−</button><button data-jog="2,1">J3+</button>
+        <button data-jog="3,-1">J4−</button><button data-jog="3,1">J4+</button>
+        <button data-jog="4,-1">J5−</button><button data-jog="4,1">J5+</button>
+        <button data-jog="5,-1">J6−</button><button data-jog="5,1">J6+</button>
+      </div>
+      <div id="pose">플랜지 - · 관절 -</div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <div id="state" class="s-연결">-</div>
+      <div id="reason"></div>
+      <div id="badges" class="badges"></div>
+      <div id="safety">
+        <button id="b-stop" data-cmd="stop">정지</button>
+        <button id="b-reset" data-cmd="reset">긴급정지 해제</button>
+        <button id="b-estop" data-cmd="estop">긴급정지</button>
+      </div>
+      <div id="msg"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <div class="panel" data-panel="connect">
+        <h3>1 연결</h3>
+        <label>현장 이름</label><input id="c-site">
+        <div class="grid2">
+          <div><label>로봇 IP</label><input id="c-host" value="192.168.10.100"></div>
+          <div><label>속도 배율 (0.4 이하)</label><input id="c-speed" type="number" step="0.01" min="0.01" max="0.4" value="0.20"></div>
+        </div>
+        <label>로봇 통신 모듈 폴더 (hcr3a_remote)</label><input id="c-sdk">
+        <div class="grid2">
+          <div><label>카메라 설정 그룹</label><input id="c-userset" value="123"></div>
+          <div><label>카메라 일련번호 (선택)</label><input id="c-serial"></div>
+        </div>
+        <label>인식 모델 파일 (현장 폴더 기준 또는 절대 경로)</label><input id="c-model">
+        <label>그리퍼 신호</label>
+        <select id="c-gripper">
+          <option value="fake">없음 (가짜 그리퍼)</option>
+          <option value="robot_io">로봇 I/O → PLC (램프로 열림·닫힘 확인)</option>
+        </select>
+        <div id="c-gripper-io">
+          <div class="grid2">
+            <div><label>열기 명령 DO</label><input id="c-open-do" type="number" min="0" max="15" step="1" value="0"></div>
+            <div><label>닫기 명령 DO</label><input id="c-close-do" type="number" min="0" max="15" step="1" value="1"></div>
+          </div>
+          <div class="grid2">
+            <div><label>열림 확인 DI</label><input id="c-open-di" type="number" min="0" max="15" step="1" value="0"></div>
+            <div><label>닫힘 확인 DI</label><input id="c-close-di" type="number" min="0" max="15" step="1" value="1"></div>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="c-virtual"> 가상 그리퍼로 잡기 확인 — 실물 로봇은 플랜지를 비우고 잡는 높이까지 내려감</label>
+        <div class="hint">현장 설정(4단계 담는 통, 6단계 가리키기)은 끝점이 필요하니 먼저 끝낸 뒤 켭니다.</div>
+        <button class="main" id="b-connect">연결 시험 · 저장</button>
+        <div class="grid2" style="margin-top:8px">
+          <button id="b-g-open">그리퍼 열기</button><button id="b-g-close">그리퍼 닫기</button>
+        </div>
+        <div id="g-state" class="hint">그리퍼: -</div>
+        <img class="shot" id="img-camera" alt="카메라 사진 없음">
+      </div>
+      <div class="panel" data-panel="handeye">
+        <h3>2 손눈 보정</h3>
+        <p class="hint">① 보정판(A4 인쇄)을 작업대에 놓습니다. ② 조그로 카메라를 보정판 위 300–450mm에 둡니다.
+          ③ [미리보기]로 코너가 12개 이상인지 봅니다. ④ [수집 시작]을 누르면 로봇이 16자세를 돌며 찍습니다(약 3분).</p>
+        <label>보정판 칸 6개 길이 (자로 잰 값, mm)</label><input id="h-six" type="number" step="0.5" value="145.5">
+        <div class="grid2">
+          <button id="b-preview">미리보기</button>
+          <button id="b-collect">수집 시작 (로봇 움직임)</button>
+        </div>
+        <div id="h-progress" class="hint">-</div>
+        <div id="h-result" class="result"></div>
+        <button class="main" id="b-he-save" disabled>저장</button>
+        <img class="shot" id="img-preview" alt="미리보기 없음">
+      </div>
+      <div class="panel" data-panel="home">
+        <h3>3 홈</h3>
+        <p class="hint">조그로 집는 통 전체가 카메라 사진에 들어오는 자세에 둡니다. [사진 찍기]로 확인한 뒤
+          [지금 자세를 홈으로]를 누릅니다. 3D의 주황 테두리 = 사진에 들어오는 작업대 범위.</p>
+        <div class="grid2">
+          <button data-cmd="capture">사진 찍기</button>
+          <button id="b-set-home">지금 자세를 홈으로</button>
+        </div>
+        <div id="home-now" class="result"></div>
+        <img class="shot" id="img-home-cam" alt="사진 없음">
+      </div>
+      <div class="panel" data-panel="bins">
+        <h3>4 담는 통</h3>
+        <p class="hint">통마다 조그로 도구 끝(조그 막대 아래 숫자)을 물건을 놓을 점(통 가운데, 통 윗면보다 조금 위)에
+          두고 기록합니다. 홈에서 그 통까지 운영 경로로 갈 수 없으면 기록되지 않습니다.</p>
+        <div class="grid2">
+          <button data-bin="can">캔 통으로 기록</button>
+          <button data-bin="paper_cup">종이컵 통으로 기록</button>
+          <button data-bin="plastic_bottle">페트병 통으로 기록</button>
+          <button data-cmd="go_home">홈으로</button>
+        </div>
+        <div id="bins-now" class="result"></div>
+        <div class="grid2">
+          <div><label>담는 통 가로·세로 (mm)</label><input id="b-size" type="number" value="164"></div>
+          <div><label>담는 통 높이 (mm)</label><input id="b-h" type="number" value="100"></div>
+        </div>
+        <button class="main" id="b-bin-dims">통 크기 저장</button>
+      </div>
+      <div class="panel" data-panel="workspace">
+        <h3>5 작업대·집는 통</h3>
+        <p class="hint">① [홈으로] → ② [사진 찍기](작업대 높이 자동) → ③ 사진에서 집는 통 안쪽 바닥 모서리 네 곳을
+          차례로 클릭 → ④ 통 높이·작업대 크기 입력 → ⑤ [저장].</p>
+        <div class="grid2">
+          <button data-cmd="go_home">홈으로</button>
+          <button id="b-ws-photo">사진 찍기</button>
+        </div>
+        <div id="ws-z" class="hint">작업대 높이 -</div>
+        <div style="position:relative">
+          <img class="shot" id="img-workspace" alt="사진 없음" style="cursor:crosshair">
+          <canvas id="ws-canvas" style="position:absolute;left:0;top:8px;width:100%;pointer-events:none"></canvas>
+        </div>
+        <div class="grid2"><div class="hint" id="ws-n">모서리 0 / 4</div><button id="b-ws-clear">모서리 다시</button></div>
+        <label>집는 통 높이 (mm)</label><input id="ws-h" type="number" value="80">
+        <label>작업대 크기: x0, x1, y0, y1 (베이스 좌표 mm, 3D 그림용)</label>
+        <div class="grid2">
+          <input id="ws-x0" type="number" value="-25"><input id="ws-x1" type="number" value="725">
+          <input id="ws-y0" type="number" value="120"><input id="ws-y1" type="number" value="-700">
+        </div>
+        <button class="main" id="b-ws-save">저장</button>
+      </div>
+      <div class="panel" data-panel="verify">
+        <h3>6 확인</h3>
+        <p class="hint">로봇이 홈에 있을 때 a → b → c 순서로 합니다. 셋 다 끝나면 설정 보고서가 저장됩니다.</p>
+        <div class="card" style="margin:6px 0">
+          <b>a. 홈 사진 겹쳐 그리기</b> <span class="hint">(움직임 없음)</span>
+          <button class="main" id="b-va-photo">사진 찍고 분석</button>
+          <img class="shot" id="img-verify-a" alt="사진 없음">
+          <div id="va-summary" class="result"></div>
+          <div class="grid2"><button id="b-va-ok">실제와 맞음</button><button id="b-va-ng">실제와 다름</button></div>
+        </div>
+        <div class="card" style="margin:6px 0">
+          <b>b. 보정판 모서리 가리키기</b> <span class="hint">(로봇 움직임: 도구 끝이 모서리 위 50mm)</span>
+          <label>보정판 칸 6개 길이 (mm)</label><input id="vb-six" type="number" step="0.5" value="145.5">
+          <button class="main" id="b-vb-start">가리키기 시작</button>
+          <label>자로 잰 어긋남 (mm, 3mm 이하 합격)</label>
+          <div class="grid2"><input id="vb-mm" type="number" step="0.5" min="0"><button id="b-vb-save">기록</button></div>
+          <button class="main" data-cmd="go_home">홈으로</button>
+        </div>
+        <div class="card" style="margin:6px 0">
+          <b>c. 담는 통 돌기</b> <span class="hint">(로봇 움직임: 운영 경로를 100mm 위로)</span>
+          <button class="main" id="b-vc-start">통 돌기 시작</button>
+          <div id="vc-result" class="result"></div>
+        </div>
+        <div id="report" class="result"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px"><h3>기록</h3><pre id="log"></pre></div>
+  </section>
+</main>
+<script src="/static/three.min.js"></script>
+<script src="/static/OrbitControls.js"></script>
+<script src="/static/STLLoader.js"></script>
+<script src="/static/view3d.js"></script>
+<script src="/static/setup.js"></script>
+</body>
+</html>

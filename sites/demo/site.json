@@ -1,0 +1,89 @@
+{
+ "site": "demo",
+ "robot": {
+  "driver": "hcr3a",
+  "host": "192.168.10.100",
+  "speed": 0.4,
+  "sdk_path": "C:/Users/135/Documents/GitHub/method.system_programming-hcr3a/hcr3a_remote"
+ },
+ "camera": {
+  "driver": "mecheye",
+  "user_set": "123",
+  "mount": "wrist+",
+  "hand_eye": "hand_eye.json"
+ },
+ "gripper": {
+  "driver": "robot_io",
+  "open_do": 0,
+  "close_do": 1,
+  "open_di": 0,
+  "close_di": 1,
+  "virtual": true
+ },
+ "model": "../../models/best.pt",
+ "bins": {
+  "can": {
+   "point": [
+    461.0,
+    -281.6,
+    140.0
+   ],
+   "rz": -110.65
+  },
+  "paper_cup": {
+   "point": [
+    265.8,
+    -322.1,
+    140.0
+   ],
+   "rz": -110.65
+  },
+  "plastic_bottle": {
+   "point": [
+    522.8,
+    -63.2,
+    140.0
+   ],
+   "rz": -110.65
+  }
+ },
+ "workspace": {
+  "table": {
+   "x0": -25.0,
+   "x1": 725.0,
+   "y0": 120.0,
+   "y1": -700.0,
+   "z": -8.4
+  },
+  "source_bin": {
+   "x": 295.5,
+   "y": -67.9,
+   "deg": 13.3,
+   "w": 188.0,
+   "l": 187.8,
+   "h": 60.0
+  },
+  "bin_size": 164.0,
+  "bin_h": 100.0
+ },
+ "home": {
+  "position": [
+   211.83464477298574,
+   -107.05248790509928,
+   395.0427586550634
+  ],
+  "orientation": [
+   -179.99990518635263,
+   -0.002973951993538866,
+   -110.65641796624826
+  ],
+  "joint": [
+   11.95377765315594,
+   -56.686461798035275,
+   -65.02432341622834,
+   -148.29073764310024,
+   89.99744377513923,
+   32.61019565091283
+  ]
+ }
+}

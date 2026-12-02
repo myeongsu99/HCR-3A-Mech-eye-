@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trashsort</title>
+<style>
+  :root { --bg:#f3f5f7; --panel:#ffffff; --ink:#1d232a; --sub:#5d6873; --line:#d9dee3; --accent:#1f6feb;
+          --ok:#1a7f37; --warn:#b26b00; --stop:#c62828; --scene:#dde2e7; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, "Malgun Gothic", sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:8px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; }
+  .notice { margin-left:auto; color:var(--stop); font-weight:600; }
+  main { display:grid; grid-template-columns: 1fr 340px; gap:12px; padding:12px 16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  #scene { position:relative; height:58vh; min-height:360px; padding:0; overflow:hidden; }
+  #scene canvas { display:block; width:100%; height:100%; }
+  #legend { position:absolute; left:10px; bottom:8px; font-size:12px; color:var(--sub); background:rgba(255,255,255,.8); padding:2px 6px; border-radius:4px; }
+  .bottom { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:12px; margin-top:12px; }
+  .shot img { width:100%; aspect-ratio:1280/1024; object-fit:contain; background:#222; border-radius:4px; }
+  .shot img:not([src]) { display:none; }
+  .shot .empty { aspect-ratio:1280/1024; display:flex; align-items:center; justify-content:center; background:#eef1f4;
+                 color:#667; border-radius:4px; font-size:13px; text-align:center; padding:0 12px; }
+  .shot img[src] + .empty { display:none; }
+  .shot h3, .card h3 { margin:0 0 6px; font-size:13px; color:var(--sub); font-weight:600; }
+  #log { height:220px; overflow:auto; font:12px/1.4 ui-monospace, Consolas, monospace; white-space:pre-wrap; margin:0; }
+  #state { font-size:22px; font-weight:700; }
+  #reason { color:var(--sub); min-height:2.9em; }
+  .badges span { display:inline-block; padding:1px 8px; margin:2px 4px 2px 0; border-radius:10px; background:#eef1f4; font-size:12px; }
+  table { border-collapse:collapse; width:100%; font:12px ui-monospace, Consolas, monospace; }
+  td { padding:2px 4px; border-bottom:1px solid #eef1f4; } td:first-child { color:var(--sub); width:74px; font-family:system-ui, sans-serif; }
+  .buttons { display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:10px; }
+  button { font:600 15px system-ui, sans-serif; padding:12px 8px; border-radius:8px; border:1px solid var(--line); background:#f7f9fb; cursor:pointer; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  #b-start { background:#e9f6ec; border-color:#9fd3ab; }
+  #b-pause { background:#fff4e0; border-color:#f0c778; }
+  #b-estop { grid-column: 1 / -1; background:var(--stop); color:#fff; border:3px solid #7f1414; font-size:22px; padding:20px 8px; }
+  #b-reset { grid-column: 1 / -1; }
+  #msg { min-height:1.4em; margin-top:6px; color:var(--warn); }
+  .s-준비 { color:var(--accent); } .s-실행 { color:var(--ok); } .s-대기 { color:var(--warn); }
+  .s-일시정지 { color:var(--warn); } .s-긴급정지 { color:var(--stop); } .s-연결 { color:var(--sub); }
+  .keys { color:var(--sub); font-size:12px; margin-top:6px; }
+  .source { font:800 18px system-ui, sans-serif; padding:4px 14px; border-radius:6px; background:#eef1f4; color:var(--sub); }
+  .source.real { background:var(--stop); color:#fff; }
+  .source.virtual { background:#3b5bdb; color:#fff; }
+  body.virtual header { border-bottom:4px solid #3b5bdb; }
+  body.real header { border-bottom:4px solid var(--stop); }
+  #vbanner { display:none; padding:6px 16px; background:#e7f0ff; color:#1c3d8f; font-weight:600; border-bottom:1px solid var(--line); }
+  #vmark { position:absolute; left:10px; top:8px; font-weight:700; padding:3px 10px; border-radius:4px; display:none; }
+  #vmark.ok { display:block; background:#d3f9d8; color:#1a7f37; } #vmark.ng { display:block; background:#ffe3e3; color:#c62828; }
+  #b-cloud { position:absolute; right:10px; top:8px; display:none; font-size:12px; }
+  .vrow { display:none; }
+  #plc { display:none; margin-top:14px; border-top:1px solid var(--line); padding-top:10px; }
+  #plc h3 { margin:0 0 2px; font-size:13px; color:var(--sub); font-weight:600; }
+  #plc .pins { font-size:11px; color:var(--sub); margin-bottom:4px; }
+  #ladder { width:100%; height:auto; display:block; }
+  #ladder .w { stroke:#56606b; stroke-width:1.5; fill:none; }
+  #ladder .rail { stroke:#1f6feb; stroke-width:2.5; }
+  #ladder .lbl { font:9px ui-monospace, Consolas, monospace; fill:#c62828; text-anchor:middle; }
+  #ladder .nm { font:10px system-ui, "Malgun Gothic", sans-serif; fill:var(--sub); text-anchor:middle; }
+  #ladder .el .f { fill:transparent; } #ladder .el.on .f { fill:#1f6feb; }
+  #ladder .el line, #ladder .el circle { stroke:#1d232a; stroke-width:1.5; fill:none; }
+</style>
+</head>
+<body>
+<header>
+  <span id="source" class="source">-</span>
+  <h1>trashsort 분류 셀</h1>
+  <span id="conn" class="badges"><span>서버 연결 중…</span></span>
+  <span class="notice">이 화면은 안전 장치가 아닙니다. 비상 시 펜던트 비상정지를 누르세요.</span>
+</header>
+<div id="vbanner">실물 로봇에는 그리퍼가 없습니다 — 잡기는 3D에서 확인 (가상 잡기 판정은 기하 계산이며 실제 그리퍼 성공률이 아님)</div>
+<main>
+  <section>
+    <div id="scene" class="card"><div id="legend">진한 로봇·카메라 = 실제 · 파란 선 = 남은 경로 · 빨간 점 = 닿지 않는 자세</div><div id="vmark"></div><button id="b-cloud">점구름 끄기</button></div>
+    <div class="bottom">
+      <div class="card shot"><h3>홈 사진 (검출·잡을 자리)</h3><img id="img-home" alt="홈 사진"><div class="empty">아직 없음 — 시작하면 홈에서 찍은 사진이 보입니다</div></div>
+      <div class="card shot"><h3>확인 사진</h3><img id="img-check" alt="확인 사진"><div class="empty">아직 없음 — 물건을 놓은 뒤 담는 통 안을 찍으면 보입니다</div></div>
+      <div class="card"><h3>기록</h3><pre id="log"></pre></div>
+    </div>
+  </section>
+  <aside class="card">
+    <div id="state" class="s-연결">-</div>
+    <div id="reason"></div>
+    <div class="badges" id="badges"></div>
+    <table>
+      <tr><td>플랜지</td><td id="pos">-</td></tr>
+      <tr><td>방향</td><td id="ori">-</td></tr>
+      <tr><td>관절</td><td id="joint">-</td></tr>
+      <tr><td>홈까지</td><td id="home">-</td></tr>
+      <tr><td>지금 물건</td><td id="target">-</td></tr>
+      <tr class="vrow"><td>가상 잡기</td><td id="vg-count">-</td></tr>
+    </table>
+    <div class="buttons">
+      <button id="b-start" data-cmd="start">시작</button>
+      <button id="b-pause" data-cmd="pause">정지 (일시)</button>
+      <button id="b-resume" data-cmd="resume">계속</button>
+      <button id="b-home" data-cmd="home">홈으로</button>
+      <button id="b-estop" data-cmd="estop">긴급정지</button>
+      <button id="b-reset" data-cmd="reset">긴급정지 해제</button>
+    </div>
+    <div id="msg"></div>
+    <div class="keys">키보드: Space = 정지(일시), Esc = 긴급정지</div>
+    <div id="plc">
+      <h3>PLC 램프 (로봇 IO로 본 신호, 실시간)</h3>
+      <div class="pins" id="plc-pins"></div>
+      <svg id="ladder" viewBox="0 0 300 172" aria-label="PLC 사다리 신호"></svg>
+    </div>
+  </aside>
+</main>
+<script src="/static/three.min.js"></script>
+<script src="/static/OrbitControls.js"></script>
+<script src="/static/STLLoader.js"></script>
+<script src="/static/view3d.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
