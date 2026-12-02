@@ -325,6 +325,19 @@ class PickCellTests(unittest.TestCase):
         self.assertEqual(len(shot.grasps), 1)
         self.assertEqual([c for c, _ in shot.objects], ["can", "can"])
 
+    def test_look_marks_object_to_remove(self):
+        """"빼 주세요" 대기: 홈 사진에 뺄 물건 자리를 빨간 원으로 — 같은 종류가 여럿이면 어느 것인지 알 수 있게."""
+        c = self.cell(*self.scene())
+        plain = c.look().view
+        marked = c.look(mark=np.array([tg.GRASP_C[0], tg.GRASP_C[1], tg.TABLE_Z + tg.R])).view
+        diff = np.any(marked != plain, axis=2)
+        self.assertGreater(diff.sum(), 500)
+        v, u = np.nonzero(diff)
+        px = vision.project(np.array([tg.GRASP_C[0], tg.GRASP_C[1], tg.TABLE_Z + tg.R]), tg.K, tg.T_CAM)
+        self.assertLess(abs(np.median(u) - px[0]), 60)
+        r = marked[..., 2].astype(int) - marked[..., 1].astype(int)
+        self.assertGreater(np.count_nonzero(diff & (r > 100)), 300)                 # 빨간색
+
     def test_look_finds_objects_without_grasp_planning(self):
         """치웠는지 확인은 물건 자리만 필요 → 잡기 계획을 하지 않는 촬영. 자리는 shoot와 같아야."""
         from unittest import mock

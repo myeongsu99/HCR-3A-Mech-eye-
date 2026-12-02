@@ -64,8 +64,9 @@ class FakeCell:
         self.shoot_count += 1
         return self.shots[0] if len(self.shots) == 1 else self.shots.pop(0)
 
-    def look(self):
+    def look(self, mark=None):
         self.look_count += 1
+        self.last_mark = mark
         return self.shots[0] if len(self.shots) == 1 else self.shots.pop(0)
 
     def plan(self, g, top):
@@ -460,7 +461,7 @@ class VirtualRunnerTests(unittest.TestCase):
     def test_real_virtual_asks_to_remove_by_hand(self):
         r, s, cell = self.make(source="실물")
         self.assertTrue(r.start()[0])
-        self.assertTrue(wait_for(lambda: r.snapshot()["reason"] == "가상 잡기 끝 — 실물 캔을 집는 통에서 빼 주세요"),
+        self.assertTrue(wait_for(lambda: r.snapshot()["reason"] == "가상 잡기 끝 — 홈 사진에 빨간 원으로 표시한 실물 캔을 집는 통에서 빼 주세요"),
                         r.snapshot()["reason"])
 
     def test_snapshot_has_vg_and_mode(self):
@@ -732,3 +733,15 @@ class RemovalPollTests(unittest.TestCase):
             self.assertTrue(r.start()[0])
             self.assertTrue(wait_for(lambda: any("치움 확인" in l for l in r.snapshot()["log"]), 5.0),
                             r.snapshot()["log"])
+
+
+
+class RemovalMarkTests(unittest.TestCase):
+    def test_removal_wait_marks_object_and_says_so(self):
+        """"빼 주세요" 대기: 홈 사진에 뺄 물건(잡은 점)을 표시하고, 이유 칸에 그렇게 알린다."""
+        r, s, cell = make([shot([("can", 300, -80)])], {"can": (CYCLE, [])})
+        self.addCleanup(lambda: (r.estop(), r.join(5.0)))
+        r.start()
+        self.assertTrue(wait_for(lambda: cell.look_count >= 1))
+        np.testing.assert_allclose(cell.last_mark, [300.0, -80.0, 20.0])
+        self.assertIn("빨간 원", r.snapshot()["reason"])

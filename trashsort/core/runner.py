@@ -533,13 +533,13 @@ class Runner:
         if self.cell.c.air <= 0 and not self._virtual():   # 실제 모드: 물건이 옮겨졌으니 바로 다음
             return
         name = NAMES.get(g.cls, g.cls)
-        self._wset("대기", f"가상 잡기 끝 — 실물 {name}을 집는 통에서 빼 주세요" if self._virtual()
-                   else f"{name}을 치워 주세요(공중 연습)")
+        self._wset("대기", f"가상 잡기 끝 — 홈 사진에 빨간 원으로 표시한 실물 {name}을 집는 통에서 빼 주세요"
+                   if self._virtual() else f"홈 사진에 빨간 원으로 표시한 {name}을 치워 주세요(공중 연습)")
+        at = np.asarray(g.center, float) if nudged_from is None else np.array([*nudged_from[:2], g.center[2]])
         while True:
             self._sleep(min(self.wait_sec, REMOVAL_POLL_SEC))
-            shot = self.cell.look()                 # 가벼운 촬영(잡기 계획 없음): 확인 한 번 약 3초
+            shot = self.cell.look(mark=at)          # 가벼운 촬영(잡기 계획 없음), 뺄 물건 자리 표시: 확인 한 번 약 3초
             self._put_image("home", shot.view)
-            at = np.asarray(g.center, float) if nudged_from is None else np.array([*nudged_from[:2], g.center[2]])
             if pp.removed(shot, g.cls, at):            # 높이도 봄: 위 것을 치우면 아래 같은 종류가 같은 xy에 남음
                 self.log(f"{name} 치움 확인")
                 return

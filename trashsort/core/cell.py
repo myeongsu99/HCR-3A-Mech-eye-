@@ -321,6 +321,7 @@ class Shot:
 
 
 REMOVED_RADIUS = 40.0
+MARK_R = 110              # "빼 주세요" 표시 원 반지름(화소)
 REMOVED_DZ = 25.0          # 같은 물건으로 보는 가운데 높이 차(쌓인 두 물건은 지름 50mm 넘게 차이)
 SOURCE_MARGIN = 20.0        # 집는 통 테두리에 걸친 물건은 중심이 이만큼 밖이어도 통 안으로 침(mm)
 LOOK_TABLE_STEP = 40        # look(): 작업대 면을 점 40개에 하나로 맞춤(0.3초, 7개에 하나와 0.1mm 차이, 11-26 --sim)
@@ -464,13 +465,19 @@ class PickCell:
             objects.append((d.cls, np.array([*foot.mean(axis=0), tz + r])))     # 가운데 xy + 가운데 높이
         return (float(max(tops)) if tops else -math.inf), objects
 
-    def look(self) -> Shot:
-        """치웠는지 확인용 가벼운 촬영(약 1초): 검출과 물건 자리만, 잡기 계획(충돌 검사 약 10초)은 안 함. grasps는 빈 목록."""
+    def look(self, mark=None) -> Shot:
+        """치웠는지 확인용 가벼운 촬영(약 1초): 검출과 물건 자리만, 잡기 계획(충돌 검사 약 10초)은 안 함. grasps는 빈 목록.
+        mark(베이스 xyz): 뺄 물건 자리에 빨간 원과 "빼 주세요"(같은 종류가 여럿이어도 어느 것인지 보이게)."""
         img, depth, T_cam, P, valid = self._capture()
         table = vision.fit_table(P[valid][::LOOK_TABLE_STEP])
         dets = self._detect(img, T_cam, table, quiet=True)
         top, objects = self._objects(dets, T_cam, table, P, valid)
-        return Shot(vision.draw_grasps(img, dets, [], [], self.cam.K, T_cam, self.spec), [], top, objects)
+        view = vision.draw_grasps(img, dets, [], [], self.cam.K, T_cam, self.spec)
+        if mark is not None:
+            u, v = (int(round(a)) for a in vision.project(mark, self.cam.K, T_cam))
+            cv2.circle(view, (u, v), MARK_R, (0, 0, 255), 8)
+            cv2.putText(view, "REMOVE", (u - MARK_R, v - MARK_R - 14), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 255), 4)
+        return Shot(view, [], top, objects)
 
     def plan(self, g: gp.Grasp, top: float):
         q = list(self.robot.state().joint)
