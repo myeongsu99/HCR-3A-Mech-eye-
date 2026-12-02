@@ -54,6 +54,12 @@ function fillConnect(site) {
   }
   $("c-virtual").checked = g.virtual === true;
   showGripperIo();
+  // 4·5단계 입력칸도 저장된 값으로(기본값 그대로 [저장]을 누르면 저장값을 덮어씀)
+  const ws = site.workspace || {}, sb = ws.source_bin || {}, t = ws.table || {};
+  if (sb.h != null) $("ws-h").value = sb.h;
+  for (const k of ["x0", "x1", "y0", "y1"]) if (t[k] != null) $("ws-" + k).value = t[k];
+  if (ws.bin_size != null) $("b-size").value = ws.bin_size;
+  if (ws.bin_h != null) $("b-h").value = ws.bin_h;
 }
 
 function showGripperIo() {
